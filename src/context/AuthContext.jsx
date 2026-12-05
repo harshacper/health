@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import api from '@/lib/clientApi';
+import { createClient } from '@/utils/supabase/client';
 
 const AuthContext = createContext(null);
 
@@ -52,10 +53,13 @@ export function AuthProvider({ children }) {
 
   const register = async (payload) => {
     const res = await api.post('/auth/register', payload);
+    if (res.data?.requiresEmailConfirmation) {
+      return res.data;
+    }
     localStorage.setItem('vitalcare_token', res.data.token);
     setToken(res.data.token);
     setUser(res.data.user);
-    return res.data.user;
+    return { user: res.data.user };
   };
 
   const refreshUser = async () => {
@@ -75,6 +79,13 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('vitalcare_token');
     setToken(null);
     setUser(null);
+    try {
+      if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+        createClient().auth.signOut().catch(() => {});
+      }
+    } catch {
+      // Ignore client sign-out errors
+    }
   };
 
   return (

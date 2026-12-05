@@ -1,12 +1,30 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { seedDatabase } from './seedCore.js';
 
-const dbPath = process.env.DB_PATH
-  ? path.resolve(process.cwd(), process.env.DB_PATH)
-  : path.resolve(process.cwd(), 'data/vitalcare.db');
+function resolveWritableDbPath() {
+  const preferred = process.env.DB_PATH
+    ? path.resolve(process.cwd(), process.env.DB_PATH)
+    : path.resolve(process.cwd(), 'data/vitalcare.db');
 
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  try {
+    const dir = path.dirname(preferred);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    if (fs.existsSync(preferred)) {
+      fs.accessSync(preferred, fs.constants.W_OK);
+    }
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'vitalcare.db');
+    fs.mkdirSync(path.dirname(fallback), { recursive: true });
+    return fallback;
+  }
+}
+
+const dbPath = resolveWritableDbPath();
 
 if (!globalThis.__vitalcareDb) {
   const instance = new DatabaseSync(dbPath);
@@ -256,6 +274,9 @@ export function initSchema() {
   }
 
   globalThis.__vitalcareSchemaReady = true;
+  seedDatabase(db);
 }
+
+initSchema();
 
 export default db;

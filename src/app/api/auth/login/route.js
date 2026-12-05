@@ -1,19 +1,14 @@
 import bcrypt from 'bcryptjs';
 import { NextResponse } from 'next/server';
 import db, { initSchema } from '@/lib/db';
-import { signToken } from '@/lib/auth';
-
-function sanitizeUser(user) {
-  if (!user) return null;
-  const { password_hash, ...safe } = user;
-  if (safe.role === 'pharmacy') {
-    safe.pharmacy = db.prepare('SELECT * FROM pharmacies WHERE owner_id = ?').get(safe.id) || null;
-  }
-  if (safe.role === 'driver') {
-    safe.driver = db.prepare('SELECT * FROM drivers WHERE user_id = ?').get(safe.id) || null;
-  }
-  return safe;
-}
+import {
+  ensureLocalUserFromSupabase,
+  isSupabaseConfigured,
+  sanitizeUser,
+  signToken,
+  syncSupabaseProfile
+} from '@/lib/auth';
+import { createClient } from '@/utils/supabase/server';
 
 export async function POST(request) {
   try {
@@ -23,7 +18,38 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
     }
 
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase());
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password
+      });
+
+      if (authError || !authData?.user) {
+        const message =
+          authError?.message === 'Invalid login credentials'
+            ? 'Invalid email or password.'
+            : authError?.message || 'Invalid email or password.';
+        return NextResponse.json({ error: message }, { status: 401 });
+      }
+
+      const profile = await syncSupabaseProfile(supabase, authData.user);
+      if (profile?.is_active === false) {
+        await supabase.auth.signOut();
+        return NextResponse.json(
+          { error: 'Your account has been deactivated. Contact support.' },
+          { status: 403 }
+        );
+      }
+
+      const localUser = ensureLocalUserFromSupabase(authData.user, profile);
+      const token = signToken(localUser);
+      return NextResponse.json({ token, user: sanitizeUser(localUser) });
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail);
     if (!user) {
       return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
     }

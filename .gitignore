@@ -22,3 +22,6 @@ yarn-debug.log*
 yarn-error.log*
 .DS_Store
 Thumbs.db
+
+# Large Whisper decoder binary (>30MB; restored via ./scripts/setup-hormoneher-speech.ps1)
+public/hormoneher-speech/assets/models/whisper-tiny/onnx/decoder_model_merged_quantized.onnx

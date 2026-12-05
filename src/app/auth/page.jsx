@@ -17,6 +17,7 @@ export default function AuthPage() {
   const router = useRouter();
   const [mode, setMode] = useState('login');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
@@ -47,6 +48,7 @@ export default function AuthPage() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setSubmitting(true);
     try {
       const u = await login(loginForm.email, loginForm.password);
@@ -60,6 +62,7 @@ export default function AuthPage() {
 
   const quickDemoLogin = async (demo) => {
     setError('');
+    setNotice('');
     setSubmitting(true);
     try {
       const u = await login(demo.email, demo.password);
@@ -74,9 +77,17 @@ export default function AuthPage() {
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setSubmitting(true);
     try {
-      const u = await register(regForm);
+      const result = await register(regForm);
+      if (result?.requiresEmailConfirmation) {
+        setNotice(result.message);
+        setMode('login');
+        setLoginForm((prev) => ({ ...prev, email: regForm.email }));
+        return;
+      }
+      const u = result?.user || result;
       router.push(getHomePathForRole(u.role));
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed.');
@@ -116,6 +127,7 @@ export default function AuthPage() {
             onClick={() => {
               setMode('login');
               setError('');
+              setNotice('');
             }}
             className={`flex-1 py-3.5 text-sm font-bold transition ${
               mode === 'login' ? 'bg-white text-black border-b-2 border-black' : 'text-neutral-500'
@@ -127,6 +139,7 @@ export default function AuthPage() {
             onClick={() => {
               setMode('register');
               setError('');
+              setNotice('');
             }}
             className={`flex-1 py-3.5 text-sm font-bold transition ${
               mode === 'register' ? 'bg-white text-black border-b-2 border-black' : 'text-neutral-500'
@@ -137,6 +150,9 @@ export default function AuthPage() {
         </div>
 
         <div className="p-6 sm:p-8">
+          {notice && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">{notice}</div>
+          )}
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-neutral-100 border border-neutral-300 text-black text-sm">{error}</div>
           )}

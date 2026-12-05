@@ -1,20 +1,15 @@
 import bcrypt from 'bcryptjs';
 import { NextResponse } from 'next/server';
 import db, { initSchema } from '@/lib/db';
-import { signToken } from '@/lib/auth';
+import {
+  ensureLocalUserFromSupabase,
+  isSupabaseConfigured,
+  sanitizeUser,
+  signToken,
+  syncSupabaseProfile
+} from '@/lib/auth';
 import { createNotification } from '@/lib/socket';
-
-function sanitizeUser(user) {
-  if (!user) return null;
-  const { password_hash, ...safe } = user;
-  if (safe.role === 'pharmacy') {
-    safe.pharmacy = db.prepare('SELECT * FROM pharmacies WHERE owner_id = ?').get(safe.id) || null;
-  }
-  if (safe.role === 'driver') {
-    safe.driver = db.prepare('SELECT * FROM drivers WHERE user_id = ?').get(safe.id) || null;
-  }
-  return safe;
-}
+import { createClient } from '@/utils/supabase/server';
 
 export async function POST(request) {
   try {
@@ -55,7 +50,71 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Invalid role selection for self-registration.' }, { status: 400 });
     }
 
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email.trim().toLowerCase());
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const metadata = {
+        name: name.trim(),
+        role,
+        phone,
+        address,
+        age: age ? Number(age) : null,
+        height_cm: height_cm ? Number(height_cm) : null,
+        weight_kg: weight_kg ? Number(weight_kg) : null,
+        blood_group,
+        dietary_preference,
+        allergies,
+        health_preferences,
+        emergency_contact_name,
+        emergency_contact_phone,
+        emergency_contact_relation,
+        notification_consent: Boolean(notification_consent),
+        store_name,
+        license_number,
+        city,
+        vehicle_type,
+        vehicle_number
+      };
+
+      const { data: authData, error: authError } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: { data: metadata }
+      });
+
+      if (authError) {
+        const isDuplicate = /already registered|already exists/i.test(authError.message || '');
+        return NextResponse.json(
+          { error: isDuplicate ? 'An account with this email already exists.' : authError.message },
+          { status: isDuplicate ? 409 : 400 }
+        );
+      }
+
+      if (authData?.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+        return NextResponse.json(
+          { error: 'An account with this email already exists.' },
+          { status: 409 }
+        );
+      }
+
+      if (!authData?.session || !authData?.user) {
+        return NextResponse.json(
+          {
+            requiresEmailConfirmation: true,
+            message: 'Account created! Please check your email inbox to confirm your email address, then sign in.'
+          },
+          { status: 201 }
+        );
+      }
+
+      const profile = await syncSupabaseProfile(supabase, authData.user, metadata);
+      const localUser = ensureLocalUserFromSupabase(authData.user, profile);
+      const token = signToken(localUser);
+      return NextResponse.json({ token, user: sanitizeUser(localUser) }, { status: 201 });
+    }
+
+    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
     if (existing) {
       return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
     }
@@ -72,7 +131,7 @@ export async function POST(request) {
       `)
       .run(
         name.trim(),
-        email.trim().toLowerCase(),
+        normalizedEmail,
         passwordHash,
         role,
         phone,
