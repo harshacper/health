@@ -1198,6 +1198,7 @@ const labName = (k, language=state.lang) => labLabels[k] ? tr(labLabels[k],langu
 const recordUnit = (row,k) => testUnits[k].includes(row[k+'Unit']) ? row[k+'Unit'] : units[k];
 const testName = (k,unit=units[k]) => labName(k)+' ('+unit+')';
 let labDraft = {};
+let careDraft = {};
 const byDate = (a, b) => a.date.localeCompare(b.date);
 function chooser() {
   return '<label class="field noprint">' + t('patient') + '<select id="patient">' + state.people.map(p => '<option value="' + esc(p.id) + '" ' + (p.id === selected ? 'selected' : '') + '>' + patientName(p) + '</option>').join('') + '</select></label>';
@@ -1244,6 +1245,75 @@ function patientDetails(p) {
       `<div><dt><strong>${t(k)}</strong></dt><dd>${esc(p[k] || '—')} · ${statusText(p,k)}</dd></div>`
     ).join('')}</dl>
   </section>`;
+}
+function rxSummary(p) {
+  const list = p.prescriptions || [];
+  if (!list.length) return '';
+  return `<section class="panel"><h2>${t('rx')}</h2><ul class="care-history">${list.map(item =>
+    `<li><time>${esc(item.date)}</time><strong>${esc(item.medicine)}</strong>${item.prescriber ? ' · ' + esc(item.prescriber) : ''}${item.directions ? '<p>' + esc(item.directions) + '</p>' : ''}</li>`
+  ).join('')}</ul></section>`;
+}
+function carePage() {
+  const p = person();
+  if (!p) {
+    return heading('patientRecords') + '<p>' + t('firstRecord') + '</p><div class="row">' +
+      btn(t('new'), 'start', 'primary') + modeSwitch() + '</div>';
+  }
+  const rxList = [...(p.prescriptions || [])].sort(byDate).reverse();
+  const events = [
+    {date: p.date, kind: t('screeningEntry'), detail: [p.concerns, p.duration].filter(Boolean).join(' · ') || t(flagged(p) ? 'ref' : 'noRef')},
+    ...(p.labs || []).map(row => ({
+      date: row.date,
+      kind: t('labEntry'),
+      detail: Object.keys(units).filter(k => row[k] != null).map(k => labName(k) + ' ' + row[k] + ' ' + recordUnit(row, k)).join(', ')
+    })),
+    ...(p.prescriptions || []).map(item => ({
+      date: item.date,
+      kind: t('rx'),
+      detail: [item.medicine, item.prescriber, item.directions].filter(Boolean).join(' — ')
+    })),
+    ...(p.checkins || []).map(item => ({
+      date: item.date,
+      kind: t(item.kind || 'checkin'),
+      detail: [item.note, item.test ? t('test') + ': ' + item.test : '', item.visit ? t('visit') + ': ' + item.visit : ''].filter(Boolean).join(' · ')
+    }))
+  ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const rxRows = rxList.length ? `<ul class="care-history">${rxList.map(item =>
+    `<li><time>${esc(item.date)}</time><strong>${esc(item.medicine)}</strong>${item.prescriber ? ' · ' + esc(item.prescriber) : ''}${item.directions ? '<p>' + esc(item.directions) + '</p>' : ''}</li>`
+  ).join('')}</ul>` : '<p class="muted">' + t('none') + '</p>';
+  const timelineHtml = events.length ? `<ol class="care-history">${events.map(ev =>
+    `<li><time>${esc(ev.date || '—')}</time><strong>${esc(ev.kind)}</strong>${ev.detail ? '<p>' + esc(ev.detail) + '</p>' : ''}</li>`
+  ).join('')}</ol>` : '<p class="muted">' + t('none') + '</p>';
+  return `${heading('patientRecords')}${chooser()}${patientDetails(p)}
+    <section class="panel care-entry">
+      <h2>${t('addRx')}</h2>
+      <p class="muted">${t('rxHelp')}</p>
+      ${rxRows}
+      <form id="rx-form">
+        <div class="fields">
+          ${field('rxDate', '<input type="date" name="date" required max="' + day() + '" value="' + esc(careDraft.rxDate ?? day()) + '">')}
+          ${field('drug', '<input name="medicine" required maxlength="100" value="' + esc(careDraft.medicine || '') + '">')}
+          ${field('clinician', '<input name="prescriber" maxlength="100" value="' + esc(careDraft.prescriber || '') + '">')}
+        </div>
+        ${field('rxInstructions', '<textarea name="directions" rows="2" maxlength="500">' + esc(careDraft.directions || '') + '</textarea>')}
+        <button class="primary">${t('saveRx')}</button>
+      </form>
+    </section>
+    <section class="panel care-entry">
+      <h2>${t('addCheckin')}</h2>
+      <p class="muted">${t('checkHelp')}</p>
+      <form id="checkin-form">
+        <div class="fields">
+          ${field('checkDate', '<input type="date" name="date" required max="' + day() + '" value="' + esc(careDraft.checkDate ?? day()) + '">')}
+          ${field('nextTest', '<input type="date" name="test" value="' + esc(careDraft.test || '') + '">')}
+          ${field('nextVisit', '<input type="date" name="visit" value="' + esc(careDraft.visit || '') + '">')}
+        </div>
+        ${field('checkNote', '<textarea name="note" rows="2" maxlength="500">' + esc(careDraft.note || '') + '</textarea>')}
+        <button class="primary">${t('saveCheck')}</button>
+      </form>
+    </section>
+    <section class="panel"><h2>${t('timeline')}</h2>${timelineHtml}</section>
+    <div class="row">${btn(t('lab'), 'lab')}${btn(t('summary'), 'summary')}${btn(t('follow'), 'follow')}${modeSwitch()}</div>`;
 }
 function labForm() {
   const entry=k=>{
@@ -2089,20 +2159,25 @@ function startReportEdit() {
   interview=p.transcript?.length ? {transcript:p.transcript, retain:true} : undefined;
   beginGate('review','new-screening');
 }
-function saveReport() {
+async function saveReport() {
   if (!draftReport) {
     message=t(save()?'saved':'storageTemporary');
     render();
     return;
   }
-  const index=state.people.findIndex(p=>p.id===draftReport.id);
-  if (editingId && index>=0) state.people[index]=draftReport;
-  else if (index===-1) state.people.push(draftReport);
-  selected=draftReport.id;
+  const candidate={...draftReport};
+  if (useDatabase) {
+    if (!await commitRecord(candidate)) return;
+  } else {
+    const index=state.people.findIndex(p=>p.id===candidate.id);
+    if (editingId && index>=0) state.people[index]=candidate;
+    else if (index===-1) state.people.push(candidate);
+    message=t(save()?'saved':'storageTemporary');
+  }
+  selected=candidate.id;
   draftReport=undefined;
   editingId=undefined;
   interview=undefined;
-  message=t(save()?'saved':'storageTemporary');
   render();
 }
 
@@ -2441,11 +2516,17 @@ $('app').addEventListener('change', e => {
     });
   }
 });
-$('app').addEventListener('click', e => {
+$('app').addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.agent) return showAgent(b.dataset.agent);
   if (b.dataset.gateVoice!==undefined) return gateVoice(Number(b.dataset.gateVoice));
+  if (b.dataset.care) {
+    selected = b.dataset.care;
+    labDraft = {};
+    careDraft = {};
+    return openRoute('patient-records');
+  }
   if (b.dataset.report) {
     selected=b.dataset.report;
     draftReport=undefined;
@@ -2483,11 +2564,24 @@ $('app').addEventListener('click', e => {
   }
   if (b.dataset.mark) {
     const p = state.people.find(x => x.id === b.dataset.id);
-    p[b.dataset.mark] = !p[b.dataset.mark];
-    message = t(save() ? 'saved' : 'storageTemporary');
+    if (!p) return;
+    const mark = b.dataset.mark;
+    const nextVal = !p[mark];
+    if (useDatabase) {
+      const kind = mark === 'tested' ? (nextVal ? 'tested' : 'undoTest') : (nextVal ? 'visited' : 'undoVisit');
+      const candidate = {
+        ...p,
+        [mark]: nextVal,
+        checkins: [...(p.checkins || []), { date: day(), kind, note: '', test: '', visit: '' }]
+      };
+      if (!await commitRecord(candidate)) return;
+    } else {
+      p[mark] = nextVal;
+      message = t(save() ? 'saved' : 'storageTemporary');
+    }
     render();
     [...$('app').querySelectorAll('[data-mark]')].find(el =>
-      el.dataset.id === b.dataset.id && el.dataset.mark === b.dataset.mark)?.focus();
+      el.dataset.id === b.dataset.id && el.dataset.mark === mark)?.focus();
     return;
   }
   switch (b.dataset.action) {
@@ -2578,6 +2672,16 @@ $('app').addEventListener('click', e => {
     case 'read-guide':
       if(guideReply) speak(tr(guideReply.text),'guide-speech');
       break;
+    case 'patient-records':
+    case 'thyroid-guide':
+      openRoute(b.dataset.action);
+      break;
+    case 'device-mode':
+      switchRegister(false, screen === 'records' ? 'follow-up' : 'home');
+      break;
+    case 'register-mode':
+      switchRegister(true, 'patient-records');
+      break;
     case 'home':
       openRoute('home');
       break;
@@ -2622,7 +2726,7 @@ $('app').addEventListener('click', e => {
       break;
   }
 });
-$('app').addEventListener('submit', e => {
+$('app').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
   if (f.id==='report-review') return receiveReview();
@@ -2639,6 +2743,60 @@ $('app').addEventListener('submit', e => {
     guideReply=answerGuide(guideQuestion);
     return refreshAgent('guide');
   }
+  if (f.id === 'rx-form') {
+    const p = person();
+    if (!p) return;
+    const data = new FormData(f);
+    const medicine = String(data.get('medicine') || '').trim();
+    if (!medicine) return;
+    const rx = {
+      date: String(data.get('date') || day()),
+      medicine,
+      prescriber: String(data.get('prescriber') || '').trim(),
+      directions: String(data.get('directions') || '').trim()
+    };
+    const candidate = { ...p, prescriptions: [...(p.prescriptions || []), rx] };
+    if (useDatabase) {
+      if (!await commitRecord(candidate)) return;
+    } else {
+      Object.assign(p, candidate);
+      message = t(save() ? 'saved' : 'storageTemporary');
+    }
+    careDraft = {};
+    render();
+    return;
+  }
+  if (f.id === 'checkin-form') {
+    const p = person();
+    if (!p) return;
+    const data = new FormData(f);
+    const note = String(data.get('note') || '').trim();
+    const test = String(data.get('test') || '').trim();
+    const visit = String(data.get('visit') || '').trim();
+    if (!note && !test && !visit) return;
+    const checkin = {
+      date: String(data.get('date') || day()),
+      kind: 'checkin',
+      note,
+      test,
+      visit
+    };
+    const candidate = {
+      ...p,
+      test: test || p.test,
+      visit: visit || p.visit,
+      checkins: [...(p.checkins || []), checkin]
+    };
+    if (useDatabase) {
+      if (!await commitRecord(candidate)) return;
+    } else {
+      Object.assign(p, candidate);
+      message = t(save() ? 'saved' : 'storageTemporary');
+    }
+    careDraft = {};
+    render();
+    return;
+  }
   if (f.id === 'screening') {
     if (!clearedEmergencyCheck()) return;
     readDraft();
@@ -2647,22 +2805,27 @@ $('app').addEventListener('submit', e => {
       return;
     }
     const id = crypto.randomUUID?.() || String(Date.now()) + Math.random();
-    state.people.push({
+    const candidate = {
       id,
       date: day(),
       name: draft.name.trim(),
       age: Number(draft.age),
-      preg: statusValue(draft.preg),
-      family: statusValue(draft.family),
+      preg: statusValue(draft.preg) ?? null,
+      family: statusValue(draft.family) ?? null,
       sym: [...draft.sym],
       test: draft.test,
       visit: draft.visit,
       tested: false,
       visited: false,
       labs: []
-    });
+    };
+    if (useDatabase) {
+      if (!await commitRecord(candidate)) return;
+    } else {
+      state.people.push(candidate);
+      message = t(save() ? 'saved' : 'storageTemporary');
+    }
     selected = id;
-    message = t(save() ? 'saved' : 'storageTemporary');
     openRoute('follow-up');
   } else if (f.id === 'labform') {
     const data = new FormData(f),
@@ -2683,15 +2846,23 @@ $('app').addEventListener('submit', e => {
       alert(t('duplicate'));
       return;
     }
-    p.labs.push(row);
+    const candidate = { ...p, labs: [...p.labs, row] };
+    if (useDatabase) {
+      if (!await commitRecord(candidate)) return;
+    } else {
+      p.labs.push(row);
+      message = t(save() ? 'saved' : 'storageTemporary');
+    }
     labDraft={};
-    message = t(save() ? 'saved' : 'storageTemporary');
     render();
   }
 });
 window.addEventListener('beforeprint', () => chart?.resize(620, 155));
 window.addEventListener('afterprint', () => chart?.resize());
-window.addEventListener('DOMContentLoaded', restoreRoute, {once: true});
+window.addEventListener('DOMContentLoaded', () => {
+  restoreRoute();
+  if (useDatabase) loadRegister();
+}, {once: true});
 </script>
 <!-- Chart.js is bundled from cdnjs for use without a network connection. -->
 <!--
