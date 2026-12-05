@@ -58,12 +58,14 @@ function DailyRoutineInner() {
       });
       setRoutine(res.data.routine);
       if (res.data.smsError) {
-        pushToast({ title: 'Routine saved, SMS failed', message: res.data.smsError });
+        pushToast({ title: 'Routine saved, SMS notice', message: res.data.smsError });
       } else if (res.data.smsLog) {
         setSmsLogs((prev) => [res.data.smsLog, ...prev]);
         pushToast({
-          title: 'Routine Saved & SMS Agent Dispatched',
-          message: `Daily food & prescription summary submitted for SMS delivery to ${res.data.smsLog.recipient_phone}.`
+          title: res.data.smsLog.status === 'submitted' ? 'Routine Saved & SMS Dispatched' : 'Routine Saved & Digest Ready',
+          message:
+            res.data.smsLog.notice ||
+            `Daily food & prescription summary submitted for SMS delivery to ${res.data.smsLog.recipient_phone}.`
         });
       } else {
         pushToast({

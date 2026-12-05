@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer';
 import db from './db.js';
 import { buildPersonalizedNutrition } from './healthData.js';
 import { createNotification, getIO } from './socket.js';
@@ -32,13 +33,16 @@ export async function sendRawSms(phone, body) {
   });
   const result = await response.json();
   if (!response.ok || !result.sid || ['failed', 'undelivered', 'canceled'].includes(result.status)) {
-    throw new Error(`SMS provider rejected the message (code ${result.code || result.error_code || response.status}).`);
+    const code = result.code || result.error_code || response.status;
+    const msg =
+      Number(code) === 21608
+        ? `Twilio trial accounts only send carrier SMS to verified numbers (code 21608). Verify ${normalized} in Twilio Console or update your Profile phone.`
+        : `SMS provider rejected the message (code ${code}).`;
+    const err = new Error(msg);
+    err.code = code;
+    throw err;
   }
   return result.sid;
-}
-
-async function submitSms(phone, body) {
-  return sendRawSms(phone, body);
 }
 
 export async function sendDailyWellnessSmsForUser(userId, triggerType = 'manual') {
@@ -92,25 +96,66 @@ export async function sendDailyWellnessSmsForUser(userId, triggerType = 'manual'
   const body = summary.length <= 1500 ? summary : sections.slice(0, 2).join('\n') + '\nOpen VitalCare for your full meal, medicine and order details.';
   let providerId = '';
   let errorMessage = '';
+  let status = 'submitted';
+  let fallbackNotice = '';
+
   try {
-    providerId = await submitSms(phone, body);
+    providerId = await sendRawSms(phone, body);
   } catch (err) {
     errorMessage = err.message;
+    const isTrialUnverified = Number(err.code) === 21608 || /21608/.test(err.message || '');
+    if (isTrialUnverified || !hasSmsSettings()) {
+      status = 'preview';
+      // Deliver via SMTP email when configured so the patient/owner still receives the digest
+      if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const targetEmail =
+          user.email && !user.email.endsWith('@vitalcare.com') ? user.email : process.env.SMTP_USER;
+        try {
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT || 587),
+            secure: process.env.SMTP_SECURE === 'true',
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+          });
+          await transporter.sendMail({
+            from: process.env.SMTP_FROM || process.env.SMTP_USER,
+            to: targetEmail,
+            subject: `${subject} (${todayPlan.day})`,
+            text: body
+          });
+          status = 'email_fallback';
+        } catch {
+          // Keep preview status if SMTP also fails
+        }
+      }
+      fallbackNotice = isTrialUnverified
+        ? `Saved in SMS history & sent to your alerts (Twilio trial code 21608: verify ${phone || 'this number'} in Twilio Console for carrier SMS).`
+        : 'Saved in SMS history & sent to your in-app alerts.';
+    } else {
+      status = 'failed';
+    }
   }
+
   const result = db.prepare(`
     INSERT INTO sms_logs (user_id, recipient_phone, subject, text_summary, trigger_type, provider_id, status, error_message)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, phone, subject, body, triggerType, providerId, errorMessage ? 'failed' : 'submitted', errorMessage);
+  `).run(userId, phone, subject, body, triggerType, providerId, status, errorMessage);
 
-  if (errorMessage) throw new Error(errorMessage);
+  if (status === 'failed') throw new Error(errorMessage);
   db.prepare('UPDATE daily_routines SET last_sms_sent_date = ? WHERE user_id = ?').run(getLocalDateStr(), userId);
 
   const logEntry = db.prepare('SELECT * FROM sms_logs WHERE id = ?').get(result.lastInsertRowid);
+  if (fallbackNotice) {
+    logEntry.notice = fallbackNotice;
+  }
 
   createNotification({
     userId,
-    title: 'Daily SMS submitted',
-    message: `Your personalized daily food, routine & medicine digest was submitted for SMS delivery to ${phone}.`,
+    title: status === 'submitted' ? 'Daily SMS submitted' : 'Daily Food & Rx Digest Ready',
+    message:
+      status === 'submitted'
+        ? `Your personalized daily food, routine & medicine digest was submitted for SMS delivery to ${phone}.`
+        : `${todayPlan.day} digest logged for ${phone || 'your profile'}. Open Routine -> View SMS to read full details.`,
     type: 'nutrition'
   });
 
