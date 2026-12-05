@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bell, Clock, Eye, Mail, Plus, Save, Send, Trash2, X } from 'lucide-react';
+import { Bell, Clock, Eye, Mail, PhoneCall, Plus, Save, Send, Trash2, X } from 'lucide-react';
 import api from '@/lib/clientApi';
 import { useAuth } from '@/context/AuthContext';
 import { useSocket } from '@/context/SocketContext';
@@ -16,6 +16,7 @@ function DailyRoutineInner() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [callingUser, setCallingUser] = useState(false);
   const [autoSendOnSave, setAutoSendOnSave] = useState(false);
   const [newMed, setNewMed] = useState({ name: '', dosage: '', time: '09:00' });
 
@@ -75,6 +76,33 @@ function DailyRoutineInner() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const runVoiceCallNow = async () => {
+    setCallingUser(true);
+    try {
+      const res = await api.post('/voice-call', {});
+      pushToast({
+        title: res.data.callStatus === 'initiated' ? 'AI Voice Call Placed' : 'AI Voice Call Ready',
+        message: res.data.notice
+      });
+      if (typeof window !== 'undefined' && window.speechSynthesis && res.data.script) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(res.data.script);
+        utter.lang = 'en-IN';
+        utter.rate = 0.9;
+        utter.onend = () => {
+          pushToast({ title: 'AI Call Ended', message: 'Daily routine details spoken and call hung up automatically.' });
+        };
+        window.speechSynthesis.speak(utter);
+      }
+      const logsRes = await api.get('/health/sms-agent/logs');
+      setSmsLogs(logsRes.data.logs || []);
+    } catch (err) {
+      pushToast({ title: 'Voice Call Error', message: err.response?.data?.error || 'Could not place AI call.' });
+    } finally {
+      setCallingUser(false);
     }
   };
 
@@ -285,15 +313,26 @@ function DailyRoutineInner() {
               </label>
             </div>
 
-            <button
-              type="button"
-              onClick={runSmsAgentNow}
-              disabled={sendingEmail}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold shadow-sm"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {sendingEmail ? 'Dispatching...' : 'Send Food & Rx SMS Now'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={runVoiceCallNow}
+                disabled={callingUser}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+                {callingUser ? 'Calling...' : 'AI Call Routine Now'}
+              </button>
+              <button
+                type="button"
+                onClick={runSmsAgentNow}
+                disabled={sendingEmail}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold shadow-sm"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sendingEmail ? 'Dispatching...' : 'Send Food & Rx SMS Now'}
+              </button>
+            </div>
           </div>
         </div>
       </form>

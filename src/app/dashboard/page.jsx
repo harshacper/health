@@ -63,7 +63,7 @@ function HealthDashboardInner() {
     return <div className="p-8 text-center text-neutral-500">Loading your health dashboard...</div>;
   }
 
-  const { routine, progress, history, tips, dailyMessages, todayMeals, disclaimer } = data;
+  const { routine, progress, history, tips, dailyMessages, todayMeals, mlInsights, disclaimer } = data;
 
   return (
     <div className="space-y-6">
@@ -204,6 +204,42 @@ function HealthDashboardInner() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {mlInsights && (
+            <div className="card-surface p-5 border-neutral-300 bg-neutral-50 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold text-neutral-900 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-700" />
+                  ML Wellness Forecast &amp; Habit Risk
+                </h2>
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-white border border-neutral-200 text-neutral-800">
+                  Confidence: {mlInsights.forecast.confidence}% ({mlInsights.forecast.sampleDays}d regression)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-white border border-neutral-200">
+                  <p className="text-neutral-500 font-semibold">Predicted Tomorrow</p>
+                  <p className="text-xl font-extrabold text-neutral-950 mt-0.5">
+                    {mlInsights.forecast.predictedTomorrowScore}%{' '}
+                    <span className="text-xs font-bold text-emerald-700">({mlInsights.forecast.trendLabel})</span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-neutral-200">
+                  <p className="text-neutral-500 font-semibold">Adherence Risk (Logistic ML)</p>
+                  <p className="text-xl font-extrabold text-neutral-950 mt-0.5">
+                    {mlInsights.risk.riskLevel}{' '}
+                    <span className="text-xs font-medium text-neutral-500">({mlInsights.risk.riskPercent}%)</span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-neutral-200">
+                  <p className="text-neutral-500 font-semibold">ML Priority Focus</p>
+                  <p className="text-sm font-extrabold text-neutral-950 mt-1">{mlInsights.risk.primaryFocus}</p>
+                  <p className="text-[11px] text-neutral-500">Best call time: {mlInsights.optimalCallTime}</p>
+                </div>
+              </div>
+              <p className="text-xs text-neutral-700">{mlInsights.risk.recommendation}</p>
+            </div>
+          )}
+
           <div className="card-surface p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-bold text-neutral-900 flex items-center gap-2">

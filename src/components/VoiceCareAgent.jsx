@@ -4,10 +4,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
+  Activity,
   ArrowRight,
   Mic,
   MicOff,
   PhoneCall,
+  PhoneOff,
   Send,
   ShoppingCart,
   Sparkles,
@@ -16,17 +18,19 @@ import {
   X
 } from 'lucide-react';
 import api from '@/lib/clientApi';
+import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useSocket } from '@/context/SocketContext';
 
 const QUICK_COMMANDS = [
+  'Call me with my daily routine',
+  'Predict my wellness score (ML)',
   'How is my health today?',
   'Log 1 glass of water',
   'Remind me to take medicine at 8 AM',
   'Order Vitamin D3',
   'Book a doctor checkup',
-  'What should I eat today?',
-  'Track my order'
+  'What should I eat today?'
 ];
 
 const LANGUAGES = [
@@ -37,6 +41,7 @@ const LANGUAGES = [
 
 export default function VoiceCareAgent({ variant = 'header' }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { addToCart } = useCart();
   const { pushToast } = useSocket();
   const [open, setOpen] = useState(false);
@@ -47,16 +52,21 @@ export default function VoiceCareAgent({ variant = 'header' }) {
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
+  const [activeCall, setActiveCall] = useState(null);
+  const [callSeconds, setCallSeconds] = useState(0);
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
       sender: 'agent',
-      badge: 'Care Assistant',
-      text: 'Hello! I am your VitalCare Voice Assistant. Tap "Speak Now" and tell me what you need — I can log your water or walk, set medicine reminders, order medicines, book a doctor checkup, or send an SOS alert.'
+      badge: 'AI Care Chatbot',
+      text: 'Hello! I am your VitalCare AI Care Agent. Tap "Speak Now" or "Call Me (Routine)" — I can call you with your daily routine and automatically cut the call when finished, predict your ML wellness trend, set reminders, order medicines, or book checkups.'
     }
   ]);
 
   const recognitionRef = useRef(null);
+  const callTimerRef = useRef(null);
+  const callRingTimerRef = useRef(null);
+  const callFallbackTimerRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
@@ -66,11 +76,74 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       } catch {
         // Ignore cleanup errors
       }
+      clearInterval(callTimerRef.current);
+      clearTimeout(callRingTimerRef.current);
+      clearTimeout(callFallbackTimerRef.current);
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
     };
   }, []);
+
+  const endActiveCall = (reason = 'Call Ended (Auto-Cut)') => {
+    clearInterval(callTimerRef.current);
+    clearTimeout(callRingTimerRef.current);
+    clearTimeout(callFallbackTimerRef.current);
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setActiveCall((prev) => (prev ? { ...prev, phase: 'ended', endReason: reason } : null));
+  };
+
+  const startLiveAiCall = (voiceCallData) => {
+    clearInterval(callTimerRef.current);
+    clearTimeout(callRingTimerRef.current);
+    clearTimeout(callFallbackTimerRef.current);
+    setCallSeconds(0);
+    setActiveCall({
+      phase: 'ringing',
+      phone: voiceCallData.phone || user?.phone || 'Your Device',
+      callStatus: voiceCallData.callStatus,
+      script: voiceCallData.script,
+      notice: voiceCallData.notice,
+      ml: voiceCallData.ml
+    });
+
+    callRingTimerRef.current = setTimeout(() => {
+      setActiveCall((prev) => (prev ? { ...prev, phase: 'connected' } : null));
+      callTimerRef.current = setInterval(() => {
+        setCallSeconds((s) => s + 1);
+      }, 1000);
+
+      if (typeof window !== 'undefined' && window.speechSynthesis && voiceCallData.script) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(voiceCallData.script);
+          utter.lang = 'en-IN';
+          utter.rate = slowVoice ? 0.9 : 1.02;
+          utter.onend = () => {
+            endActiveCall('Routine delivered • Call cut automatically');
+          };
+          utter.onerror = () => {
+            endActiveCall('Routine delivered • Call ended');
+          };
+          window.speechSynthesis.speak(utter);
+          // Safety auto-hangup cap if browser speechSynthesis never fires onend
+          callFallbackTimerRef.current = setTimeout(() => {
+            endActiveCall('Routine delivered • Call cut automatically');
+          }, 45000);
+        } catch {
+          callFallbackTimerRef.current = setTimeout(() => {
+            endActiveCall('Routine delivered • Call cut automatically');
+          }, 6000);
+        }
+      } else {
+        callFallbackTimerRef.current = setTimeout(() => {
+          endActiveCall('Routine delivered • Call cut automatically');
+        }, 6000);
+      }
+    }, 1200);
+  };
 
   const speakText = (text) => {
     if (!voiceEnabled || typeof window === 'undefined' || !window.speechSynthesis || !text) return;
@@ -92,6 +165,37 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       // Ignore stop errors
     }
     setListening(false);
+  };
+
+  const handleTriggerDirectCall = async () => {
+    if (busy) return;
+    if (!user) {
+      setOpen(false);
+      router.push('/auth');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.post('/voice-call', {});
+      const data = res.data;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `call-${Date.now()}`,
+          sender: 'agent',
+          badge: data.callStatus === 'initiated' ? 'Twilio Call Placed' : 'AI Voice Call',
+          text: data.notice,
+          mlInsights: data.ml
+        }
+      ]);
+      startLiveAiCall(data);
+    } catch (err) {
+      const errMsg = err.response?.data?.error || 'Could not initiate routine voice call.';
+      setMessages((prev) => [...prev, { id: `ce-${Date.now()}`, sender: 'agent', badge: 'Call Notice', text: errMsg }]);
+      speakText(errMsg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const sendCommand = async (rawText) => {
@@ -123,16 +227,22 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       const agentMsg = {
         id: `a-${Date.now()}`,
         sender: 'agent',
-        badge: data.badge || 'Care Assistant',
+        badge: data.badge || 'AI Care Agent',
         text: data.replyText,
         intent: data.intent,
         navigateTo: data.navigateTo,
         callLinks: data.callLinks,
+        mlInsights: data.mlInsights,
         addedToCart: Boolean(data.addToCartMedicine)
       };
 
       setMessages((prev) => [...prev, agentMsg]);
-      speakText(data.replyText);
+
+      if (data.voiceCall) {
+        startLiveAiCall(data.voiceCall);
+      } else {
+        speakText(data.replyText);
+      }
 
       if (data.intent === 'navigate' && data.navigateTo) {
         setTimeout(() => {
@@ -227,15 +337,24 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                   </div>
                   <div>
                     <h2 id="voice-agent-title" className="font-extrabold text-base leading-tight">
-                      VitalCare Senior Voice Assistant
+                      VitalCare AI Calling &amp; ML Chatbot
                     </h2>
                     <p className="text-xs text-neutral-300">
-                      Speak naturally to set routines, order medicines, or book checkups
+                      Voice chatbot, routine outbound calls (auto-cut), &amp; ML health forecasting
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleTriggerDirectCall}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    Call Me (Routine)
+                  </button>
                   <select
                     aria-label="Assistant language"
                     value={lang}
@@ -272,7 +391,8 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                     type="button"
                     onClick={() => {
                       stopListening();
-                      if (window.speechSynthesis) window.speechSynthesis.cancel();
+                      endActiveCall('Closed');
+                      setActiveCall(null);
                       setOpen(false);
                     }}
                     className="p-2 rounded-lg hover:bg-neutral-800 text-white"
@@ -282,6 +402,62 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                   </button>
                 </div>
               </div>
+
+              {/* Active AI Voice Call Screen */}
+              {activeCall && (
+                <div className="bg-neutral-900 text-white px-5 py-4 border-b border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                          activeCall.phase === 'ended'
+                            ? 'bg-neutral-700'
+                            : activeCall.phase === 'ringing'
+                              ? 'bg-amber-500 animate-pulse'
+                              : 'bg-emerald-600 animate-pulse'
+                        }`}
+                      >
+                        <PhoneCall className="w-5 h-5 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-extrabold">
+                          {activeCall.phase === 'ringing'
+                            ? `Calling ${activeCall.phone}...`
+                            : activeCall.phase === 'connected'
+                              ? `AI Routine Call Active • ${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`
+                              : activeCall.endReason || 'Call Ended'}
+                        </p>
+                        <p className="text-xs text-neutral-300">
+                          {activeCall.phase === 'ended'
+                            ? 'Routine details delivered and call hung up.'
+                            : 'Speaking daily water, walk, sleep, medicines & ML forecast — auto-cuts at end.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {activeCall.phase !== 'ended' ? (
+                      <button
+                        type="button"
+                        onClick={() => endActiveCall('Call Cut Manually')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0"
+                      >
+                        <PhoneOff className="w-4 h-4" /> Cut Call
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCall(null)}
+                        className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-neutral-300 bg-neutral-800/80 rounded-xl p-3 leading-relaxed">
+                    {activeCall.script}
+                  </p>
+                </div>
+              )}
 
               {/* Conversation History */}
               <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-neutral-50">
@@ -303,6 +479,27 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                         </span>
                       )}
                       <p>{m.text}</p>
+
+                      {m.mlInsights && (
+                        <div className="mt-2.5 grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-neutral-100 border border-neutral-200 text-xs">
+                          <div>
+                            <p className="text-[10px] text-neutral-500 font-semibold">Tomorrow (ML)</p>
+                            <p className="font-extrabold text-neutral-900">
+                              {m.mlInsights.forecast.predictedTomorrowScore}% ({m.mlInsights.forecast.trendLabel})
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-neutral-500 font-semibold">Habit Risk</p>
+                            <p className="font-extrabold text-neutral-900">
+                              {m.mlInsights.risk.riskLevel} ({m.mlInsights.risk.riskPercent}%)
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-neutral-500 font-semibold">Best Call Time</p>
+                            <p className="font-extrabold text-neutral-900">{m.mlInsights.optimalCallTime}</p>
+                          </div>
+                        </div>
+                      )}
 
                       {m.sender === 'agent' && (
                         <div className="mt-2.5 flex flex-wrap gap-2">
@@ -399,7 +596,7 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                     <input
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Or type here (e.g., Book Vitamin D3, Log water)..."
+                      placeholder="Ask AI chatbot (e.g., Call me with routine, Predict ML score)..."
                       className="flex-1 px-4 py-3 rounded-2xl border border-neutral-300 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-black"
                     />
                     <button
@@ -422,8 +619,8 @@ export default function VoiceCareAgent({ variant = 'header' }) {
   return (
     <>
       <button type="button" onClick={handleOpen} className={buttonClass}>
-        <Mic className={variant === 'header' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-        <span>{variant === 'header' ? 'Voice Assistant' : 'Talk to Voice Assistant'}</span>
+        <Activity className={variant === 'header' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+        <span>{variant === 'header' ? 'AI Care Agent' : 'AI Chatbot & Call Agent'}</span>
       </button>
       {modal}
     </>

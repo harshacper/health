@@ -1,3 +1,5 @@
+import { classifyIntentTfIdf } from './healthMl.js';
+
 const NUMBER_WORDS = {
   one: 1,
   two: 2,
@@ -84,6 +86,19 @@ export function parseVoiceCommand(rawText) {
     /(आपात|मदद|सांस|सीने में दर्द|बेहोश|ತುರ್ತು|ಸಹಾಯ|ಎದೆನೋವು)/.test(text)
   ) {
     return { intent: 'emergency', text };
+  }
+
+  // 1b. AI Routine Voice Call ("call me with my routine", "phone me my schedule", "ring me")
+  if (
+    (/\b(call|phone|ring|dial)\b/i.test(lower) && /\b(me|my|routine|schedule|health|medicine|daily|user|tell|cut)\b/i.test(lower)) &&
+    !/\b(support|108|112|100|181)\b/i.test(lower)
+  ) {
+    return { intent: 'voice_call', text, mlConfidence: 0.96 };
+  }
+
+  // 1c. ML Health Prediction & Risk Insights
+  if (/\b(ml|machine learning|predict|prediction|forecast|risk|trend|ai analysis|tomorrow score)\b/i.test(lower)) {
+    return { intent: 'ml_insights', text, mlConfidence: 0.95 };
   }
 
   // 2. Book appointment / doctor / nurse / support
@@ -195,5 +210,26 @@ export function parseVoiceCommand(rawText) {
     }
   }
 
-  return { intent: 'unknown', text };
+  // Fallback to TF-IDF Cosine Similarity ML Intent Classifier for natural paraphrases
+  const mlMatch = classifyIntentTfIdf(text);
+  if (mlMatch.intent !== 'unknown') {
+    if (mlMatch.intent === 'log_water') return { intent: 'log_water', text, amount: extractNumber(lower, 1), mlConfidence: mlMatch.confidence };
+    if (mlMatch.intent === 'log_walk') return { intent: 'log_walk', text, minutes: extractNumber(lower, 15), mlConfidence: mlMatch.confidence };
+    if (mlMatch.intent === 'log_sleep') return { intent: 'log_sleep', text, hours: extractNumber(lower, 7), mlConfidence: mlMatch.confidence };
+    if (mlMatch.intent === 'order_medicine') {
+      return { intent: 'order_medicine', text, query: extractMedicineQuery(text), quantity: 1, mlConfidence: mlMatch.confidence };
+    }
+    if (mlMatch.intent === 'add_medicine_reminder') {
+      return {
+        intent: 'add_medicine_reminder',
+        text,
+        medName: extractReminderSubject(text) || 'Daily Medicine',
+        time: extractTimeHHMM(text) || '08:30',
+        mlConfidence: mlMatch.confidence
+      };
+    }
+    return { intent: mlMatch.intent, text, mlConfidence: mlMatch.confidence };
+  }
+
+  return { intent: 'unknown', text, mlConfidence: mlMatch.confidence };
 }

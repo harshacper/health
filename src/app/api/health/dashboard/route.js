@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 import { DAILY_HEALTH_TIPS, NUTRITION_DISCLAIMER, buildPersonalizedNutrition } from '@/lib/healthData';
+import { buildMlHealthInsights } from '@/lib/healthMl';
 
 function getOrCreateRoutine(userId) {
   let routine = db.prepare('SELECT * FROM daily_routines WHERE user_id = ?').get(userId);
@@ -72,6 +73,8 @@ export async function GET(request) {
     'Remember to get 7–9 hours of sleep.'
   ];
 
+  const mlInsights = buildMlHealthInsights({ routine, history });
+
   return NextResponse.json({
     routine,
     progress: { overall: overallProgress, water: waterScore, walk: walkScore, sleep: sleepScore, medicine: medScore },
@@ -79,6 +82,7 @@ export async function GET(request) {
     tips: DAILY_HEALTH_TIPS,
     dailyMessages,
     todayMeals: todayPlan,
+    mlInsights,
     disclaimer: NUTRITION_DISCLAIMER
   });
 }

@@ -4,8 +4,10 @@ import { getAuthUser } from '@/lib/auth';
 import { dispatchEmergencySos } from '@/lib/emergencySos';
 import { buildPersonalizedNutrition } from '@/lib/healthData';
 import { getOrCreateRoutine, syncDailyLog } from '@/lib/routineHelper';
+import { buildMlHealthInsights } from '@/lib/healthMl';
 import { createNotification } from '@/lib/socket';
 import { parseVoiceCommand } from '@/lib/voiceAgentParser';
+import { triggerRoutineVoiceCall } from '@/lib/voiceCallAgent';
 
 function formatTime12h(hhmm) {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return hhmm || '';
@@ -78,6 +80,51 @@ export async function POST(request) {
         sosResult,
         callLinks: ['108', '112'],
         replyText: `This sounds urgent. I have sent an emergency SOS alert under ticket number ${sosResult.ticketId} to VitalCare coordinators, partner pharmacies, responders, and your emergency contact. Please tap Call 108 for an ambulance or 112 right away.`
+      });
+    }
+
+    // 1b. AI Outbound Routine Voice Call (speaks routine & auto-cuts call)
+    if (parsed.intent === 'voice_call') {
+      if (!authUser) {
+        return NextResponse.json({
+          intent: 'auth_required',
+          badge: 'Sign In Needed',
+          navigateTo: '/auth',
+          replyText: 'Please sign in first so I can call you with your personal daily routine.'
+        });
+      }
+      const callData = await triggerRoutineVoiceCall({ userId: authUser.id });
+      return NextResponse.json({
+        intent: 'voice_call',
+        badge: callData.callStatus === 'initiated' ? 'Calling Phone...' : 'AI Call Active',
+        voiceCall: callData,
+        mlConfidence: parsed.mlConfidence,
+        replyText: callData.notice
+      });
+    }
+
+    // 1c. ML Wellness Forecast & Habit Risk Analysis
+    if (parsed.intent === 'ml_insights') {
+      if (!authUser) {
+        return NextResponse.json({
+          intent: 'auth_required',
+          badge: 'Sign In Needed',
+          navigateTo: '/auth',
+          replyText: 'Please sign in so our machine learning model can analyze your daily routine and health logs.'
+        });
+      }
+      const routine = getOrCreateRoutine(authUser.id);
+      const history = db
+        .prepare('SELECT * FROM daily_health_logs WHERE user_id = ? ORDER BY log_date DESC LIMIT 7')
+        .all(authUser.id)
+        .reverse();
+      const ml = buildMlHealthInsights({ routine, history });
+      return NextResponse.json({
+        intent: 'ml_insights',
+        badge: `ML Forecast: ${ml.forecast.predictedTomorrowScore}%`,
+        mlInsights: ml,
+        mlConfidence: parsed.mlConfidence,
+        replyText: ml.summaryText
       });
     }
 
