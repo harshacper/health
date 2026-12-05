@@ -1,0 +1,24 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js build output
+/.next/
+/out/
+
+# Environment variables (see .env.example)
+.env
+.env*.local
+
+# Runtime SQLite database & WAL files (auto-initialized and seeded via npm run seed)
+data/vitalcare.db
+data/vitalcare.db-shm
+data/vitalcare.db-wal
+
+# Debug & OS files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
