@@ -123,7 +123,7 @@ function OrderTrackingInner({ orderIdParam = null }) {
                 <p className="text-xs text-neutral-500 mt-1">{o.pharmacy_name}</p>
                 <div className="flex justify-between text-xs mt-2 text-neutral-600">
                   <span>{o.items?.length} item(s)</span>
-                  <span className="font-bold text-neutral-900">${o.total_amount.toFixed(2)}</span>
+                  <span className="font-bold text-neutral-900">₹{o.total_amount.toFixed(2)}</span>
                 </div>
               </button>
             ))}
@@ -219,12 +219,12 @@ function OrderTrackingInner({ orderIdParam = null }) {
                     <div key={item.id} className="p-3 flex justify-between">
                       <span className="font-semibold text-neutral-800">{item.medicine_name} × {item.quantity}</span>
                       <span className="font-bold text-neutral-900">
-                        ${(item.unit_price * item.quantity * (1 - (item.discount_percent || 0) / 100)).toFixed(2)}
+                        ₹{(item.unit_price * item.quantity * (1 - (item.discount_percent || 0) / 100)).toFixed(2)}
                       </span>
                     </div>
                   ))}
                   <div className="p-3 bg-neutral-50 flex justify-between font-extrabold text-sm text-neutral-900">
-                    <span>Total Paid / Due</span><span>${selectedOrder.total_amount.toFixed(2)}</span>
+                    <span>Total Paid / Due</span><span>₹{selectedOrder.total_amount.toFixed(2)}</span>
                   </div>
                 </div>
               </div>

@@ -138,8 +138,8 @@ function PharmacyInner() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">New Incoming Orders</p><p className="text-2xl font-extrabold text-black mt-1">{stats.pendingOrders}</p></div>
-        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Today&apos;s Orders / Revenue</p><p className="text-2xl font-extrabold text-black mt-1">{stats.dailyOrdersCount} <span className="text-sm font-bold text-neutral-400">(${stats.dailyRevenue})</span></p></div>
-        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Monthly Orders / Revenue</p><p className="text-2xl font-extrabold text-black mt-1">{stats.monthlyOrdersCount} <span className="text-sm font-bold text-neutral-400">(${stats.monthlyRevenue})</span></p></div>
+        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Today&apos;s Orders / Revenue</p><p className="text-2xl font-extrabold text-black mt-1">{stats.dailyOrdersCount} <span className="text-sm font-bold text-neutral-400">(₹{stats.dailyRevenue})</span></p></div>
+        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Monthly Orders / Revenue</p><p className="text-2xl font-extrabold text-black mt-1">{stats.monthlyOrdersCount} <span className="text-sm font-bold text-neutral-400">(₹{stats.monthlyRevenue})</span></p></div>
         <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Low Stock Medicines</p><p className="text-2xl font-extrabold text-black mt-1">{stats.lowStockCount}</p></div>
       </div>
 
@@ -176,7 +176,7 @@ function PharmacyInner() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-lg font-extrabold text-neutral-900">${order.total_amount.toFixed(2)}</p>
+                    <p className="text-lg font-extrabold text-neutral-900">₹{order.total_amount.toFixed(2)}</p>
                     <p className="text-[11px] text-neutral-500 uppercase">{order.payment_method} ({order.payment_status})</p>
                   </div>
                 </div>
@@ -185,7 +185,7 @@ function PharmacyInner() {
                   {order.items.map((it) => (
                     <div key={it.id} className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-100 flex justify-between">
                       <span className="font-semibold text-neutral-800">{it.medicine_name} × {it.quantity}</span>
-                      <span>${(it.unit_price * it.quantity).toFixed(2)}</span>
+                      <span>₹{(it.unit_price * it.quantity).toFixed(2)}</span>
                     </div>
                   ))}
                 </div>
@@ -266,7 +266,7 @@ function PharmacyInner() {
               <select value={newMed.category} onChange={(e) => setNewMed({ ...newMed, category: e.target.value })} className="px-3 py-2 rounded-xl border border-neutral-200 text-sm bg-white">
                 <option>Pain Relief</option><option>Vitamins &amp; Supplements</option><option>Antibiotics (Rx)</option><option>Diabetes Care</option><option>Cardiac Care</option><option>Respiratory</option><option>Digestive Health</option><option>First Aid</option>
               </select>
-              <input required type="number" step="0.01" placeholder="Price ($) *" value={newMed.price} onChange={(e) => setNewMed({ ...newMed, price: e.target.value })} className="px-3 py-2 rounded-xl border border-neutral-200 text-sm" />
+              <input required type="number" step="0.01" placeholder="Price (₹) *" value={newMed.price} onChange={(e) => setNewMed({ ...newMed, price: e.target.value })} className="px-3 py-2 rounded-xl border border-neutral-200 text-sm" />
               <input type="number" placeholder="Discount %" value={newMed.discount_percent} onChange={(e) => setNewMed({ ...newMed, discount_percent: e.target.value })} className="px-3 py-2 rounded-xl border border-neutral-200 text-sm" />
               <input required type="number" placeholder="Stock Qty *" value={newMed.stock} onChange={(e) => setNewMed({ ...newMed, stock: e.target.value })} className="px-3 py-2 rounded-xl border border-neutral-200 text-sm" />
               <input required placeholder="Description *" value={newMed.description} onChange={(e) => setNewMed({ ...newMed, description: e.target.value })} className="sm:col-span-2 px-3 py-2 rounded-xl border border-neutral-200 text-sm" />
@@ -285,7 +285,7 @@ function PharmacyInner() {
             <form onSubmit={saveEditMedicine} className="card-surface p-5 border-neutral-300 bg-neutral-100 space-y-3">
               <h3 className="font-bold text-sm text-neutral-900">Edit: {editingMed.name}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div><label className="text-[11px] font-semibold">Price ($)</label><input type="number" step="0.01" value={editingMed.price} onChange={(e) => setEditingMed({ ...editingMed, price: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-sm bg-white" /></div>
+                <div><label className="text-[11px] font-semibold">Price (₹)</label><input type="number" step="0.01" value={editingMed.price} onChange={(e) => setEditingMed({ ...editingMed, price: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-sm bg-white" /></div>
                 <div><label className="text-[11px] font-semibold">Discount (%)</label><input type="number" value={editingMed.discount_percent} onChange={(e) => setEditingMed({ ...editingMed, discount_percent: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-sm bg-white" /></div>
                 <div><label className="text-[11px] font-semibold">Stock Units</label><input type="number" value={editingMed.stock} onChange={(e) => setEditingMed({ ...editingMed, stock: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-sm bg-white" /></div>
               </div>
@@ -306,7 +306,7 @@ function PharmacyInner() {
                   <tr key={m.id}>
                     <td className="p-3.5 font-bold text-neutral-900">{m.name}</td>
                     <td className="p-3.5 text-neutral-600">{m.category}</td>
-                    <td className="p-3.5 font-semibold">${m.price.toFixed(2)}</td>
+                    <td className="p-3.5 font-semibold">₹{m.price.toFixed(2)}</td>
                     <td className="p-3.5">{m.discount_percent}%</td>
                     <td className={`p-3.5 font-bold ${m.stock <= 10 ? 'text-black' : 'text-black'}`}>{m.stock}</td>
                     <td className="p-3.5">{m.is_restricted ? 'Restricted' : m.requires_prescription ? 'Rx' : 'OTC'}</td>
@@ -326,9 +326,9 @@ function PharmacyInner() {
           <div className="card-surface p-5 space-y-3">
             <h2 className="font-bold text-neutral-900">Revenue Summary</h2>
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between p-3 rounded-xl bg-neutral-50"><span>Daily Orders</span><span className="font-bold">{stats.dailyOrdersCount} (${stats.dailyRevenue})</span></div>
-              <div className="flex justify-between p-3 rounded-xl bg-neutral-50"><span>Monthly Orders</span><span className="font-bold">{stats.monthlyOrdersCount} (${stats.monthlyRevenue})</span></div>
-              <div className="flex justify-between p-3 rounded-xl bg-neutral-100 text-black"><span>Cumulative Total Revenue</span><span className="font-extrabold">${stats.totalRevenue}</span></div>
+              <div className="flex justify-between p-3 rounded-xl bg-neutral-50"><span>Daily Orders</span><span className="font-bold">{stats.dailyOrdersCount} (₹{stats.dailyRevenue})</span></div>
+              <div className="flex justify-between p-3 rounded-xl bg-neutral-50"><span>Monthly Orders</span><span className="font-bold">{stats.monthlyOrdersCount} (₹{stats.monthlyRevenue})</span></div>
+              <div className="flex justify-between p-3 rounded-xl bg-neutral-100 text-black"><span>Cumulative Total Revenue</span><span className="font-extrabold">₹{stats.totalRevenue}</span></div>
             </div>
           </div>
           <div className="card-surface p-5">
@@ -339,7 +339,7 @@ function PharmacyInner() {
                   <div key={d.date} className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-neutral-700 w-24">{d.date}</span>
                     <div className="flex-1 mx-3 bg-neutral-100 rounded-full h-3 overflow-hidden"><div className="bg-black h-3 rounded-full" style={{ width: `${Math.min(100, d.revenue * 2)}%` }} /></div>
-                    <span className="font-bold text-neutral-900 w-24 text-right">{d.orders} ord • ${d.revenue}</span>
+                    <span className="font-bold text-neutral-900 w-24 text-right">{d.orders} ord • ₹{d.revenue}</span>
                   </div>
                 ))}
               </div>

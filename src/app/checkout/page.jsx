@@ -219,16 +219,16 @@ export default function CheckoutPage() {
             {items.map((item) => (
               <div key={item.id} className="flex justify-between">
                 <span className="text-neutral-700">{item.name} × {item.quantity}</span>
-                <span className="font-semibold">${(item.price * item.quantity * (1 - (item.discount_percent || 0) / 100)).toFixed(2)}</span>
+                <span className="font-semibold">₹{(item.price * item.quantity * (1 - (item.discount_percent || 0) / 100)).toFixed(2)}</span>
               </div>
             ))}
           </div>
           <div className="pt-3 border-t border-neutral-200 space-y-1.5 text-sm">
-            <div className="flex justify-between text-neutral-600"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
-            <div className="flex justify-between text-black"><span>Discounts</span><span>-${discountTotal.toFixed(2)}</span></div>
-            <div className="flex justify-between text-neutral-600"><span>Delivery Fee</span><span>${deliveryFee.toFixed(2)}</span></div>
+            <div className="flex justify-between text-neutral-600"><span>Subtotal</span><span>₹{subtotal.toFixed(2)}</span></div>
+            <div className="flex justify-between text-black"><span>Discounts</span><span>-₹{discountTotal.toFixed(2)}</span></div>
+            <div className="flex justify-between text-neutral-600"><span>Delivery Fee</span><span>₹{deliveryFee.toFixed(2)}</span></div>
             <div className="pt-2 border-t border-neutral-200 flex justify-between font-extrabold text-neutral-900 text-base">
-              <span>Payable Total</span><span>${totalAmount.toFixed(2)}</span>
+              <span>Payable Total</span><span>₹{totalAmount.toFixed(2)}</span>
             </div>
           </div>
           <button

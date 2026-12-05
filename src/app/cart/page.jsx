@@ -75,8 +75,8 @@ export default function CartPage() {
                   <Link href={`/medicine/${item.id}`} className="font-bold text-neutral-900 text-sm hover:text-black">{item.name}</Link>
                   <p className="text-xs text-neutral-500">{item.category}</p>
                   <div className="mt-1 flex items-center gap-2">
-                    <span className="text-sm font-bold text-neutral-900">${unitFinal.toFixed(2)}</span>
-                    {item.discount_percent > 0 && <span className="text-xs line-through text-neutral-400">${item.price.toFixed(2)}</span>}
+                    <span className="text-sm font-bold text-neutral-900">₹{unitFinal.toFixed(2)}</span>
+                    {item.discount_percent > 0 && <span className="text-xs line-through text-neutral-400">₹{item.price.toFixed(2)}</span>}
                   </div>
                 </div>
 
@@ -97,11 +97,11 @@ export default function CartPage() {
         <div className="card-surface p-5 h-fit space-y-4">
           <h2 className="font-bold text-neutral-900">Order Summary</h2>
           <div className="space-y-2 text-sm">
-            <div className="flex justify-between text-neutral-600"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
-            <div className="flex justify-between text-black"><span>Medicine Discounts</span><span>-${discountTotal.toFixed(2)}</span></div>
-            <div className="flex justify-between text-neutral-600"><span>Delivery Fee {deliveryFee === 0 ? '(Free $40+)' : ''}</span><span>${deliveryFee.toFixed(2)}</span></div>
+            <div className="flex justify-between text-neutral-600"><span>Subtotal</span><span>₹{subtotal.toFixed(2)}</span></div>
+            <div className="flex justify-between text-black"><span>Medicine Discounts</span><span>-₹{discountTotal.toFixed(2)}</span></div>
+            <div className="flex justify-between text-neutral-600"><span>Delivery Fee {deliveryFee === 0 ? '(Free ₹40+)' : ''}</span><span>₹{deliveryFee.toFixed(2)}</span></div>
             <div className="pt-2 border-t border-neutral-200 flex justify-between font-extrabold text-neutral-900 text-base">
-              <span>Total</span><span>${totalAmount.toFixed(2)}</span>
+              <span>Total</span><span>₹{totalAmount.toFixed(2)}</span>
             </div>
           </div>
           <button

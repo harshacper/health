@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, DollarSign, MapPin, Navigation, Package, Store, Truck } from 'lucide-react';
+import { CheckCircle2, IndianRupee, MapPin, Navigation, Package, Store, Truck } from 'lucide-react';
 import api from '@/lib/clientApi';
 import { useSocket } from '@/context/SocketContext';
 import StatusBadge from '@/components/StatusBadge';
@@ -75,7 +75,7 @@ function DriverInner() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Active Deliveries</p><p className="text-2xl font-extrabold text-black mt-1">{stats.activeCount}</p></div>
         <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Completed Trips</p><p className="text-2xl font-extrabold text-black mt-1">{stats.totalDeliveries}</p></div>
-        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Total Earnings</p><p className="text-2xl font-extrabold text-neutral-900 mt-1 flex items-center gap-1"><DollarSign className="w-5 h-5 text-black" />{stats.totalEarnings.toFixed(2)}</p></div>
+        <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Total Earnings</p><p className="text-2xl font-extrabold text-neutral-900 mt-1 flex items-center gap-1"><IndianRupee className="w-5 h-5 text-black" />{stats.totalEarnings.toFixed(2)}</p></div>
         <div className="card-surface p-4"><p className="text-xs text-neutral-500 font-semibold">Verification Status</p><p className="text-sm font-bold text-black mt-2">{driver.is_verified ? 'Verified Partner' : 'Pending Verification'}</p></div>
       </div>
 
@@ -97,8 +97,8 @@ function DriverInner() {
                       <StatusBadge status={order.status} />
                     </div>
                     <p className="text-xs text-neutral-500 mt-1">
-                      {order.items.length} medicine item(s) • Payout: <strong className="text-black">${(order.driver_earning || 4.5).toFixed(2)}</strong> •{' '}
-                      {order.payment_method === 'cod' ? `Collect Cash on Delivery: $${order.total_amount.toFixed(2)}` : 'Prepaid Online'}
+                      {order.items.length} medicine item(s) • Payout: <strong className="text-black">₹{(order.driver_earning || 4.5).toFixed(2)}</strong> •{' '}
+                      {order.payment_method === 'cod' ? `Collect Cash on Delivery: ₹${order.total_amount.toFixed(2)}` : 'Prepaid Online'}
                     </p>
                   </div>
                   <a href={mapsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold">
@@ -161,7 +161,7 @@ function DriverInner() {
                 </div>
                 <div className="flex items-center gap-3">
                   <StatusBadge status={d.status} />
-                  <span className="font-bold text-black">+${(d.driver_earning || 4.5).toFixed(2)}</span>
+                  <span className="font-bold text-black">+₹{(d.driver_earning || 4.5).toFixed(2)}</span>
                 </div>
               </div>
             ))

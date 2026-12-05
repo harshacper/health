@@ -194,7 +194,7 @@ export async function POST(request) {
     createNotification({
       userId: pharmacy.owner_id,
       title: `New Medicine Order ${orderNumber}`,
-      message: `${fullOrder.items.length} item(s) • Total $${totalAmount.toFixed(2)}${
+      message: `${fullOrder.items.length} item(s) • Total ₹${totalAmount.toFixed(2)}${
         requiresRx ? ' • Prescription Verification Required' : ''
       }`,
       type: 'order_new',

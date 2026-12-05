@@ -85,9 +85,9 @@ export default function MedicineDetailsPage() {
           <div className="pt-4 border-t border-neutral-100 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-3xl font-extrabold text-neutral-900">${finalPrice}</span>
+                <span className="text-3xl font-extrabold text-neutral-900">₹{finalPrice}</span>
                 {medicine.discount_percent > 0 && (
-                  <span className="ml-2 text-sm line-through text-neutral-400">${medicine.price.toFixed(2)}</span>
+                  <span className="ml-2 text-sm line-through text-neutral-400">₹{medicine.price.toFixed(2)}</span>
                 )}
               </div>
               <span className={`text-xs font-bold ${outOfStock ? 'text-black' : 'text-black'}`}>

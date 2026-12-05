@@ -91,7 +91,7 @@ function AdminInner() {
           { label: 'Total Users', val: stats.totalUsers, color: 'text-black' },
           { label: 'Verified Stores', val: `${stats.verifiedPharmacies}/${stats.pharmaciesCount}`, color: 'text-black' },
           { label: 'Drivers', val: stats.driversCount, color: 'text-black' },
-          { label: 'Orders / Revenue', val: `${stats.ordersCount} ($${stats.totalRevenue})`, color: 'text-black' },
+          { label: 'Orders / Revenue', val: `${stats.ordersCount} (₹${stats.totalRevenue})`, color: 'text-black' },
           { label: 'Open Tickets', val: stats.openTickets, color: 'text-black' }
         ].map((k) => (
           <div key={k.label} className="card-surface p-4">
@@ -184,7 +184,7 @@ function AdminInner() {
                   <td className="p-3.5 font-bold text-neutral-900">{d.name}</td>
                   <td className="p-3.5">{d.vehicle_type} ({d.vehicle_number})</td>
                   <td className="p-3.5">{d.total_deliveries}</td>
-                  <td className="p-3.5 font-bold">${d.total_earnings.toFixed(2)}</td>
+                  <td className="p-3.5 font-bold">₹{d.total_earnings.toFixed(2)}</td>
                   <td className="p-3.5">{d.is_verified ? 'Verified' : 'Unverified'}</td>
                   <td className="p-3.5 text-right"><button onClick={() => toggleVerifyDriver(d.id)} className="px-3 py-1 rounded-lg bg-neutral-100 text-black font-semibold">{d.is_verified ? 'Unverify' : 'Verify'}</button></td>
                 </tr>
@@ -206,7 +206,7 @@ function AdminInner() {
                   <td className="p-3.5 font-bold text-neutral-900">{m.name}</td>
                   <td className="p-3.5">{m.pharmacy_name}</td>
                   <td className="p-3.5">{m.category}</td>
-                  <td className="p-3.5">${m.price.toFixed(2)}</td>
+                  <td className="p-3.5">₹{m.price.toFixed(2)}</td>
                   <td className="p-3.5">{m.stock}</td>
                   <td className="p-3.5 text-right"><button onClick={() => deleteMedicine(m.id)} className="px-3 py-1 rounded-lg bg-neutral-100 text-black font-semibold">Remove</button></td>
                 </tr>
@@ -228,7 +228,7 @@ function AdminInner() {
                   <td className="p-3.5 font-bold text-neutral-900">{o.order_number}</td>
                   <td className="p-3.5">{o.patient_name}</td>
                   <td className="p-3.5">{o.pharmacy_name}</td>
-                  <td className="p-3.5 font-bold">${o.total_amount.toFixed(2)}</td>
+                  <td className="p-3.5 font-bold">₹{o.total_amount.toFixed(2)}</td>
                   <td className="p-3.5 uppercase">{o.payment_method} ({o.payment_status})</td>
                   <td className="p-3.5"><StatusBadge status={o.status} /></td>
                 </tr>

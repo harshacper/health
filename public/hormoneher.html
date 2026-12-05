@@ -1133,6 +1133,7 @@ function screening() {
         <div class="fields">${checklist}</div>
         <div id="reason" aria-live="polite">${reason({...draft, preg: statusValue(draft.preg)})}</div>
       </section>
+      <p class="muted">${recordStorageText()}</p>
       <label class="pick"><input type="checkbox" required name="confirmed">${t('approveAnswers')}</label>
       <button class="primary">${t('save')}</button>
     </form>`;
@@ -1203,6 +1204,65 @@ const byDate = (a, b) => a.date.localeCompare(b.date);
 function chooser() {
   return '<label class="field noprint">' + t('patient') + '<select id="patient">' + state.people.map(p => '<option value="' + esc(p.id) + '" ' + (p.id === selected ? 'selected' : '') + '>' + patientName(p) + '</option>').join('') + '</select></label>';
 }
+function readCareDraft() {
+  for (const id of ['rx-form','checkin-form']) {
+    const form = $(id);
+    if (form) careDraft[id] = {values:Object.fromEntries(new FormData(form)), open:form.closest('details').open};
+  }
+}
+function careForm(id, titleKey, helpKey, buttonKey, fields) {
+  return '<details class="panel care-entry" '+(careDraft[id]?.open?'open':'')+'><summary>'+t(titleKey)+'</summary>'+
+    '<form id="'+id+'"><p>'+t(helpKey)+'</p>'+fields+'<button class="primary">'+t(buttonKey)+'</button></form></details>';
+}
+function prescriptionForm() {
+  const d=careDraft['rx-form']?.values || {};
+  return careForm('rx-form','addRx','rxHelp','saveRx',
+    '<div class="fields">'+field('rxDate','<input name="date" type="date" required max="'+day()+'" value="'+esc(d.date??day())+'">')+
+    field('drug','<input name="medicine" list="thyroid-drugs" required maxlength="100" value="'+esc(d.medicine)+'">')+
+    '<datalist id="thyroid-drugs">'+thyroidMedicines.map(m=>'<option value="'+esc(tr(m.name))+'"></option>').join('')+'</datalist>'+
+    field('clinician','<input name="prescriber" maxlength="100" value="'+esc(d.prescriber)+'">')+'</div>'+
+    field('rxInstructions','<textarea name="directions" rows="2" maxlength="500">'+esc(d.directions)+'</textarea>'));
+}
+function checkinForm() {
+  const d=careDraft['checkin-form']?.values || {};
+  return careForm('checkin-form','addCheckin','checkHelp','saveCheck',
+    field('checkDate','<input name="date" type="date" required max="'+day()+'" value="'+esc(d.date??day())+'">')+
+    field('checkNote','<textarea name="note" rows="2" maxlength="500">'+esc(d.note)+'</textarea>')+
+    '<div class="fields">'+field('nextTest','<input type="date" name="test" value="'+esc(d.test)+'">')+
+    field('nextVisit','<input type="date" name="visit" value="'+esc(d.visit)+'">')+'</div>');
+}
+function rxText(rx) { return [rx.medicine,rx.prescriber,rx.directions].filter(Boolean).join(' · '); }
+function rxSummary(p) {
+  const last=(p.prescriptions||[]).slice().sort(byDate).at(-1);
+  return last ? '<section class="panel"><h2>'+t('rx')+'</h2><p>'+esc(last.date)+' · '+esc(rxText(last))+'</p></section>' : '';
+}
+function historyRows(p) {
+  const items=[{date:p.date, label:'screeningEntry', text:[p.sym.map(i=>tr(symptoms[i])).join(', ') || t('none'),p.concerns,p.duration,t(flagged(p)?'ref':'noRef')].filter(Boolean).join(' · ')}];
+  for (const row of p.labs) {
+    const results=Object.keys(units).filter(k=>row[k]!=null).map(k=>labName(k)+' '+row[k]+' '+recordUnit(row,k));
+    items.push({date:row.date,label:'labEntry',text:[...results,row.reference].filter(Boolean).join(' · ')});
+  }
+  for (const row of p.prescriptions||[]) items.push({date:row.date,label:'rx',text:rxText(row)});
+  for (const row of p.checkins||[]) {
+    const plan=['test','visit'].filter(k=>row[k]).map(k=>t(k)+' '+row[k]);
+    items.push({date:row.date,label:row.kind,text:[row.note,...plan].filter(Boolean).join(' · ')});
+  }
+  return '<ol class="care-history">'+items.reverse().sort((a,b)=>byDate(b,a)).map(item=>
+    '<li><time datetime="'+esc(item.date)+'">'+esc(item.date)+'</time><strong>'+t(item.label)+'</strong><p>'+esc(item.text)+'</p></li>'
+  ).join('')+'</ol>';
+}
+function carePage() {
+  const p=person();
+  const head=heading('patientRecords');
+  const modes='<p class="muted">'+recordStorageText()+'</p>'+modeSwitch();
+  if (!p) return head+'<section class="panel"><p>'+t('firstRecord')+'</p>'+btn(t('new'),'start','primary')+'</section>'+modes;
+  return head+chooser()+'<section class="panel"><div class="care-heading"><h2>'+patientName(p)+'</h2>'+
+    '<span>'+t('age')+' '+esc(p.age)+'</span></div>'+
+    '<div class="fields">'+['test','visit'].map(k=>'<div><strong>'+t(k)+'</strong><div>'+due(p,k)+' · '+statusText(p,k)+'</div></div>').join('')+
+    '</div></section>'+prescriptionForm()+checkinForm()+
+    '<div class="row">'+btn(t('lab'),'lab','primary')+btn(t('summary'),'summary')+btn(t('follow'),'follow')+'</div>'+
+    '<section class="panel"><h2>'+t('timeline')+'</h2>'+historyRows(p)+'</section>'+modes;
+}
 function labTable(rows) {
   if(!rows.length) return '<p>'+t('empty')+'</p>';
   const metrics=Object.keys(units).filter(k=>rows.some(r=>r[k]!=null));
@@ -1245,75 +1305,6 @@ function patientDetails(p) {
       `<div><dt><strong>${t(k)}</strong></dt><dd>${esc(p[k] || '—')} · ${statusText(p,k)}</dd></div>`
     ).join('')}</dl>
   </section>`;
-}
-function rxSummary(p) {
-  const list = p.prescriptions || [];
-  if (!list.length) return '';
-  return `<section class="panel"><h2>${t('rx')}</h2><ul class="care-history">${list.map(item =>
-    `<li><time>${esc(item.date)}</time><strong>${esc(item.medicine)}</strong>${item.prescriber ? ' · ' + esc(item.prescriber) : ''}${item.directions ? '<p>' + esc(item.directions) + '</p>' : ''}</li>`
-  ).join('')}</ul></section>`;
-}
-function carePage() {
-  const p = person();
-  if (!p) {
-    return heading('patientRecords') + '<p>' + t('firstRecord') + '</p><div class="row">' +
-      btn(t('new'), 'start', 'primary') + modeSwitch() + '</div>';
-  }
-  const rxList = [...(p.prescriptions || [])].sort(byDate).reverse();
-  const events = [
-    {date: p.date, kind: t('screeningEntry'), detail: [p.concerns, p.duration].filter(Boolean).join(' · ') || t(flagged(p) ? 'ref' : 'noRef')},
-    ...(p.labs || []).map(row => ({
-      date: row.date,
-      kind: t('labEntry'),
-      detail: Object.keys(units).filter(k => row[k] != null).map(k => labName(k) + ' ' + row[k] + ' ' + recordUnit(row, k)).join(', ')
-    })),
-    ...(p.prescriptions || []).map(item => ({
-      date: item.date,
-      kind: t('rx'),
-      detail: [item.medicine, item.prescriber, item.directions].filter(Boolean).join(' — ')
-    })),
-    ...(p.checkins || []).map(item => ({
-      date: item.date,
-      kind: t(item.kind || 'checkin'),
-      detail: [item.note, item.test ? t('test') + ': ' + item.test : '', item.visit ? t('visit') + ': ' + item.visit : ''].filter(Boolean).join(' · ')
-    }))
-  ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const rxRows = rxList.length ? `<ul class="care-history">${rxList.map(item =>
-    `<li><time>${esc(item.date)}</time><strong>${esc(item.medicine)}</strong>${item.prescriber ? ' · ' + esc(item.prescriber) : ''}${item.directions ? '<p>' + esc(item.directions) + '</p>' : ''}</li>`
-  ).join('')}</ul>` : '<p class="muted">' + t('none') + '</p>';
-  const timelineHtml = events.length ? `<ol class="care-history">${events.map(ev =>
-    `<li><time>${esc(ev.date || '—')}</time><strong>${esc(ev.kind)}</strong>${ev.detail ? '<p>' + esc(ev.detail) + '</p>' : ''}</li>`
-  ).join('')}</ol>` : '<p class="muted">' + t('none') + '</p>';
-  return `${heading('patientRecords')}${chooser()}${patientDetails(p)}
-    <section class="panel care-entry">
-      <h2>${t('addRx')}</h2>
-      <p class="muted">${t('rxHelp')}</p>
-      ${rxRows}
-      <form id="rx-form">
-        <div class="fields">
-          ${field('rxDate', '<input type="date" name="date" required max="' + day() + '" value="' + esc(careDraft.rxDate ?? day()) + '">')}
-          ${field('drug', '<input name="medicine" required maxlength="100" value="' + esc(careDraft.medicine || '') + '">')}
-          ${field('clinician', '<input name="prescriber" maxlength="100" value="' + esc(careDraft.prescriber || '') + '">')}
-        </div>
-        ${field('rxInstructions', '<textarea name="directions" rows="2" maxlength="500">' + esc(careDraft.directions || '') + '</textarea>')}
-        <button class="primary">${t('saveRx')}</button>
-      </form>
-    </section>
-    <section class="panel care-entry">
-      <h2>${t('addCheckin')}</h2>
-      <p class="muted">${t('checkHelp')}</p>
-      <form id="checkin-form">
-        <div class="fields">
-          ${field('checkDate', '<input type="date" name="date" required max="' + day() + '" value="' + esc(careDraft.checkDate ?? day()) + '">')}
-          ${field('nextTest', '<input type="date" name="test" value="' + esc(careDraft.test || '') + '">')}
-          ${field('nextVisit', '<input type="date" name="visit" value="' + esc(careDraft.visit || '') + '">')}
-        </div>
-        ${field('checkNote', '<textarea name="note" rows="2" maxlength="500">' + esc(careDraft.note || '') + '</textarea>')}
-        <button class="primary">${t('saveCheck')}</button>
-      </form>
-    </section>
-    <section class="panel"><h2>${t('timeline')}</h2>${timelineHtml}</section>
-    <div class="row">${btn(t('lab'), 'lab')}${btn(t('summary'), 'summary')}${btn(t('follow'), 'follow')}${modeSwitch()}</div>`;
 }
 function labForm() {
   const entry=k=>{
@@ -2093,7 +2084,7 @@ function reviewPage() {
     '</section><section class="panel"><p>'+t('checkExtract')+'</p><div class="fields">'+symptoms.map((s,i)=>
       '<label class="field">'+tr(s)+'<select name="sym'+i+'">'+options(p.symAnswers[i])+'</select></label>'
     ).join('')+'</div></section>'+
-    (entries.length?check('retain-transcript',t('retain'),interview.retain)+'<div id="transcript-preview" '+(interview.retain?'':'hidden')+'><pre>'+esc(transcriptText(entries))+'</pre></div>':'')+
+    (entries.length?check('retain-transcript',t(useDatabase?'keepTranscriptDb':'retain'),interview.retain)+'<div id="transcript-preview" '+(interview.retain?'':'hidden')+'><pre>'+esc(transcriptText(entries))+'</pre></div>':'')+
     '<label class="pick"><input type="checkbox" required name="confirmed">'+t('approveAnswers')+'</label>'+
     '<button class="primary">'+t('makeReport')+'</button></form>';
 }
@@ -2133,7 +2124,7 @@ function reportBody(p, preview=false) {
   const unconfirmed=p.symAnswers?.flatMap((answer,index)=>answer==='unknown'?[tr(symptoms[index])]:[])||[];
   const reportHeading=preview?'<h2 class="report-heading">'+t('report')+'</h2>':title('report');
   return '<article id="report-content">'+reportHeading+'<p>'+t('screeningDate')+' '+esc(p.date||'—')+'</p>'+
-    patientDetails(p)+
+    patientDetails(p)+rxSummary(p)+
     '<section class="panel">'+
     (negativeSymptoms.length?'<p><strong>'+t('no')+'</strong> — '+negativeSymptoms.join(', ')+'</p>':'')+
     (unconfirmed.length?'<p><strong>'+t('unclear')+'</strong> — '+unconfirmed.join(', ')+'</p>':'')+
@@ -2148,7 +2139,7 @@ function reportPage() {
   const p=activeReport();
   if (!p) return heading('report')+'<p>'+t('noPeople')+'</p>'+btn(t('new'),'start');
   return back()+'<div class="row noprint">'+
-    btn(t('editAnswers'),'edit-report')+btn(t('saveReport'),'save-report','primary')+btn(t('print'),'print')+
+    btn(t('editAnswers'),'edit-report')+(draftReport?btn(t(useDatabase?'saveDbReport':'saveReport'),'save-report','primary'):btn(t('patientRecord'),'patient-records'))+btn(t('print'),'print')+
     btn(t('share'),'share-report')+btn(t('request'),'new-appointment')+'</div>'+reportBody(p);
 }
 function startReportEdit() {
@@ -2160,20 +2151,8 @@ function startReportEdit() {
   beginGate('review','new-screening');
 }
 async function saveReport() {
-  if (!draftReport) {
-    message=t(save()?'saved':'storageTemporary');
-    render();
-    return;
-  }
-  const candidate={...draftReport};
-  if (useDatabase) {
-    if (!await commitRecord(candidate)) return;
-  } else {
-    const index=state.people.findIndex(p=>p.id===candidate.id);
-    if (editingId && index>=0) state.people[index]=candidate;
-    else if (index===-1) state.people.push(candidate);
-    message=t(save()?'saved':'storageTemporary');
-  }
+  const candidate=draftReport;
+  if (!candidate || !await commitRecord(candidate) || candidate!==draftReport) return;
   selected=candidate.id;
   draftReport=undefined;
   editingId=undefined;
@@ -2438,6 +2417,7 @@ document.addEventListener('keydown', event=>{
 });
 
 $('language').onchange = e => {
+  readCareDraft();
   readDraft();
   readReview();
   readBooking();
@@ -2498,6 +2478,7 @@ $('app').addEventListener('change', e => {
   if (el.id === 'patient') {
     selected = el.value;
     labDraft={};
+    careDraft={};
     explained = false;
     render();
     return;
@@ -2564,21 +2545,12 @@ $('app').addEventListener('click', async e => {
   }
   if (b.dataset.mark) {
     const p = state.people.find(x => x.id === b.dataset.id);
-    if (!p) return;
     const mark = b.dataset.mark;
+    if (!p || !['tested','visited'].includes(mark)) return;
     const nextVal = !p[mark];
-    if (useDatabase) {
-      const kind = mark === 'tested' ? (nextVal ? 'tested' : 'undoTest') : (nextVal ? 'visited' : 'undoVisit');
-      const candidate = {
-        ...p,
-        [mark]: nextVal,
-        checkins: [...(p.checkins || []), { date: day(), kind, note: '', test: '', visit: '' }]
-      };
-      if (!await commitRecord(candidate)) return;
-    } else {
-      p[mark] = nextVal;
-      message = t(save() ? 'saved' : 'storageTemporary');
-    }
+    const kind = mark === 'tested' ? (nextVal ? 'tested' : 'undoTest') : (nextVal ? 'visited' : 'undoVisit');
+    const entry = {date:day(),kind,note:'',test:mark==='tested'?p.test:'',visit:mark==='visited'?p.visit:''};
+    if (!await commitRecord({...p,[mark]:nextVal,checkins:[...(p.checkins||[]),entry]}) || screen!=='follow') return;
     render();
     [...$('app').querySelectorAll('[data-mark]')].find(el =>
       el.dataset.id === b.dataset.id && el.dataset.mark === mark)?.focus();
@@ -2711,7 +2683,7 @@ $('app').addEventListener('click', async e => {
       window.print();
       break;
     case 'reset':
-      if (confirm(t('confirm'))) {
+      if (!useDatabase && confirm(t('confirm'))) {
         state.people = samples();
         state.appointments=[];
         draftReport=undefined;
@@ -2748,7 +2720,7 @@ $('app').addEventListener('submit', async e => {
     if (!p) return;
     const data = new FormData(f);
     const medicine = String(data.get('medicine') || '').trim();
-    if (!medicine) return;
+    if (!medicine) { f.elements.medicine.focus(); return; }
     const rx = {
       date: String(data.get('date') || day()),
       medicine,
@@ -2756,13 +2728,9 @@ $('app').addEventListener('submit', async e => {
       directions: String(data.get('directions') || '').trim()
     };
     const candidate = { ...p, prescriptions: [...(p.prescriptions || []), rx] };
-    if (useDatabase) {
-      if (!await commitRecord(candidate)) return;
-    } else {
-      Object.assign(p, candidate);
-      message = t(save() ? 'saved' : 'storageTemporary');
-    }
-    careDraft = {};
+    readCareDraft();
+    if (!await commitRecord(candidate) || !f.isConnected) return;
+    delete careDraft[f.id];
     render();
     return;
   }
@@ -2773,7 +2741,12 @@ $('app').addEventListener('submit', async e => {
     const note = String(data.get('note') || '').trim();
     const test = String(data.get('test') || '').trim();
     const visit = String(data.get('visit') || '').trim();
-    if (!note && !test && !visit) return;
+    if (!note && !test && !visit) {
+      f.elements.note.setCustomValidity(t('checkHelp'));
+      f.elements.note.reportValidity();
+      f.elements.note.setCustomValidity('');
+      return;
+    }
     const checkin = {
       date: String(data.get('date') || day()),
       kind: 'checkin',
@@ -2785,15 +2758,13 @@ $('app').addEventListener('submit', async e => {
       ...p,
       test: test || p.test,
       visit: visit || p.visit,
+      tested: test ? false : p.tested,
+      visited: visit ? false : p.visited,
       checkins: [...(p.checkins || []), checkin]
     };
-    if (useDatabase) {
-      if (!await commitRecord(candidate)) return;
-    } else {
-      Object.assign(p, candidate);
-      message = t(save() ? 'saved' : 'storageTemporary');
-    }
-    careDraft = {};
+    readCareDraft();
+    if (!await commitRecord(candidate) || !f.isConnected) return;
+    delete careDraft[f.id];
     render();
     return;
   }
@@ -2804,7 +2775,7 @@ $('app').addEventListener('submit', async e => {
       f.elements.name.focus();
       return;
     }
-    const id = crypto.randomUUID?.() || String(Date.now()) + Math.random();
+    const id = draft.id ||= newId();
     const candidate = {
       id,
       date: day(),
@@ -2819,13 +2790,9 @@ $('app').addEventListener('submit', async e => {
       visited: false,
       labs: []
     };
-    if (useDatabase) {
-      if (!await commitRecord(candidate)) return;
-    } else {
-      state.people.push(candidate);
-      message = t(save() ? 'saved' : 'storageTemporary');
-    }
+    if (!await commitRecord(candidate) || !f.isConnected) return;
     selected = id;
+    careDraft={};
     openRoute('follow-up');
   } else if (f.id === 'labform') {
     const data = new FormData(f),
@@ -2833,12 +2800,13 @@ $('app').addEventListener('submit', async e => {
       row = {
         date: data.get('date')
       };
-    for (const k of Object.keys(units)) {
+    row.reference = String(data.get('reference')||'').trim();
+    for (const k of newLabTests) {
       const raw = data.get(k);
       row[k] = raw === '' ? null : Number(raw);
       if (k!=='TSH' && row[k]!=null) row[k+'Unit']=data.get(k+'Unit');
     }
-    if (Object.keys(units).every(k => row[k] === null)) {
+    if (newLabTests.every(k => row[k] === null)) {
       alert(t('entry'));
       return;
     }
@@ -2847,12 +2815,7 @@ $('app').addEventListener('submit', async e => {
       return;
     }
     const candidate = { ...p, labs: [...p.labs, row] };
-    if (useDatabase) {
-      if (!await commitRecord(candidate)) return;
-    } else {
-      p.labs.push(row);
-      message = t(save() ? 'saved' : 'storageTemporary');
-    }
+    if (!await commitRecord(candidate) || !f.isConnected) return;
     labDraft={};
     render();
   }

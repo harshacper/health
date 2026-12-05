@@ -185,9 +185,9 @@ export default function HomePage() {
                   <p className="text-xs text-neutral-500 mt-1 line-clamp-2 flex-1">{med.description}</p>
                   <div className="mt-3 pt-3 border-t border-neutral-100 flex items-center justify-between">
                     <div>
-                      <span className="text-base font-extrabold text-neutral-950">${finalPrice}</span>
+                      <span className="text-base font-extrabold text-neutral-950">₹{finalPrice}</span>
                       {med.discount_percent > 0 && (
-                        <span className="ml-1.5 text-xs line-through text-neutral-400">${med.price.toFixed(2)}</span>
+                        <span className="ml-1.5 text-xs line-through text-neutral-400">₹{med.price.toFixed(2)}</span>
                       )}
                     </div>
                     <button

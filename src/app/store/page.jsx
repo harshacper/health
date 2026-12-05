@@ -153,9 +153,9 @@ function MedicineStoreInner() {
                   <div className="mt-3 pt-3 border-t border-neutral-100">
                     <div className="flex items-baseline justify-between">
                       <div>
-                        <span className="text-lg font-extrabold text-neutral-900">${finalPrice}</span>
+                        <span className="text-lg font-extrabold text-neutral-900">₹{finalPrice}</span>
                         {med.discount_percent > 0 && (
-                          <span className="ml-1.5 text-xs line-through text-neutral-400">${med.price.toFixed(2)}</span>
+                          <span className="ml-1.5 text-xs line-through text-neutral-400">₹{med.price.toFixed(2)}</span>
                         )}
                       </div>
                       <span className={`text-[11px] font-semibold ${outOfStock ? 'text-black' : 'text-black'}`}>
