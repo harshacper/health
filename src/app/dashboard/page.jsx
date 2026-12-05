@@ -17,6 +17,7 @@ import {
 import api from '@/lib/clientApi';
 import { useAuth } from '@/context/AuthContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
+import SosButton from '@/components/SosButton';
 
 function HealthDashboardInner() {
   const { user } = useAuth();
@@ -74,6 +75,7 @@ function HealthDashboardInner() {
             <Link href="/store" className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs">
               Order Medicines
             </Link>
+            <SosButton variant="dashboard" />
           </div>
         </div>
 

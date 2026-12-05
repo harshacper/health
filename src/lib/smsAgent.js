@@ -9,12 +9,17 @@ function getLocalDateStr(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-function hasSmsSettings() {
+export function hasSmsSettings() {
   return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER);
 }
 
-async function submitSms(phone, body) {
-  if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+export function normalizePhone(phone) {
+  return String(phone || '').replace(/[\s()-]/g, '').trim();
+}
+
+export async function sendRawSms(phone, body) {
+  const normalized = normalizePhone(phone);
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
     throw new Error('Add your phone number with its country code in your VitalCare profile.');
   }
   if (!hasSmsSettings()) throw new Error('SMS delivery needs a configured Twilio sender.');
@@ -22,7 +27,7 @@ async function submitSms(phone, body) {
   const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
     method: 'POST',
     headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
-    body: new URLSearchParams({ To: phone, From: from, Body: body }),
+    body: new URLSearchParams({ To: normalized, From: from, Body: body }),
     signal: AbortSignal.timeout(20000)
   });
   const result = await response.json();
@@ -30,6 +35,10 @@ async function submitSms(phone, body) {
     throw new Error(`SMS provider rejected the message (code ${result.code || result.error_code || response.status}).`);
   }
   return result.sid;
+}
+
+async function submitSms(phone, body) {
+  return sendRawSms(phone, body);
 }
 
 export async function sendDailyWellnessSmsForUser(userId, triggerType = 'manual') {

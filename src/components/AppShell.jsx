@@ -25,6 +25,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useSocket } from '@/context/SocketContext';
+import SosButton from '@/components/SosButton';
 
 export default function AppShell({ children }) {
   const { user, logout } = useAuth();
@@ -130,6 +131,7 @@ export default function AppShell({ children }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <SosButton variant="header" />
             {(!user || user.role === 'patient') && (
               <Link
                 href="/cart"
