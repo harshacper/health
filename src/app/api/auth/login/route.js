@@ -27,26 +27,39 @@ export async function POST(request) {
         password
       });
 
-      if (authError || !authData?.user) {
-        const message =
-          authError?.message === 'Invalid login credentials'
-            ? 'Invalid email or password.'
-            : authError?.message || 'Invalid email or password.';
-        return NextResponse.json({ error: message }, { status: 401 });
+      if (!authError && authData?.user) {
+        const profile = await syncSupabaseProfile(supabase, authData.user);
+        if (profile?.is_active === false) {
+          await supabase.auth.signOut();
+          return NextResponse.json(
+            { error: 'Your account has been deactivated. Contact support.' },
+            { status: 403 }
+          );
+        }
+
+        const localUser = ensureLocalUserFromSupabase(authData.user, profile);
+        const token = signToken(localUser);
+        return NextResponse.json({ token, user: sanitizeUser(localUser) });
       }
 
-      const profile = await syncSupabaseProfile(supabase, authData.user);
-      if (profile?.is_active === false) {
-        await supabase.auth.signOut();
-        return NextResponse.json(
-          { error: 'Your account has been deactivated. Contact support.' },
-          { status: 403 }
-        );
+      // Fall back to local/serverless bcrypt check if user was registered during a Supabase email rate limit
+      const localFallback = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail);
+      if (localFallback && localFallback.password_hash && !localFallback.password_hash.startsWith('supabase:')) {
+        if (!localFallback.is_active) {
+          return NextResponse.json({ error: 'Your account has been deactivated. Contact support.' }, { status: 403 });
+        }
+        const validLocal = await bcrypt.compare(password, localFallback.password_hash);
+        if (validLocal) {
+          const token = signToken(localFallback);
+          return NextResponse.json({ token, user: sanitizeUser(localFallback) });
+        }
       }
 
-      const localUser = ensureLocalUserFromSupabase(authData.user, profile);
-      const token = signToken(localUser);
-      return NextResponse.json({ token, user: sanitizeUser(localUser) });
+      const message =
+        authError?.message === 'Invalid login credentials'
+          ? 'Invalid email or password.'
+          : authError?.message || 'Invalid email or password.';
+      return NextResponse.json({ error: message }, { status: 401 });
     }
 
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail);

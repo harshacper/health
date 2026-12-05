@@ -52,6 +52,11 @@ export async function POST(request) {
 
     const normalizedEmail = email.trim().toLowerCase();
 
+    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+    if (existing) {
+      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+    }
+
     if (isSupabaseConfigured()) {
       const supabase = createClient();
       const metadata = {
@@ -84,39 +89,31 @@ export async function POST(request) {
       });
 
       if (authError) {
-        const isDuplicate = /already registered|already exists/i.test(authError.message || '');
-        return NextResponse.json(
-          { error: isDuplicate ? 'An account with this email already exists.' : authError.message },
-          { status: isDuplicate ? 409 : 400 }
-        );
+        const msg = authError.message || '';
+        const isDuplicate = /already registered|already exists/i.test(msg);
+        if (isDuplicate) {
+          return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+        }
+        const isRateLimit = authError.status === 429 || /rate limit|too many requests/i.test(msg);
+        if (!isRateLimit) {
+          return NextResponse.json({ error: msg }, { status: 400 });
+        }
+        console.warn('Supabase signup rate-limited; falling back to local VitalCare registration.');
+      } else {
+        if (authData?.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+          return NextResponse.json(
+            { error: 'An account with this email already exists.' },
+            { status: 409 }
+          );
+        }
+
+        if (authData?.session && authData?.user) {
+          const profile = await syncSupabaseProfile(supabase, authData.user, metadata);
+          const localUser = ensureLocalUserFromSupabase(authData.user, profile);
+          const token = signToken(localUser);
+          return NextResponse.json({ token, user: sanitizeUser(localUser) }, { status: 201 });
+        }
       }
-
-      if (authData?.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
-        return NextResponse.json(
-          { error: 'An account with this email already exists.' },
-          { status: 409 }
-        );
-      }
-
-      if (!authData?.session || !authData?.user) {
-        return NextResponse.json(
-          {
-            requiresEmailConfirmation: true,
-            message: 'Account created! Please check your email inbox to confirm your email address, then sign in.'
-          },
-          { status: 201 }
-        );
-      }
-
-      const profile = await syncSupabaseProfile(supabase, authData.user, metadata);
-      const localUser = ensureLocalUserFromSupabase(authData.user, profile);
-      const token = signToken(localUser);
-      return NextResponse.json({ token, user: sanitizeUser(localUser) }, { status: 201 });
-    }
-
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
-    if (existing) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
