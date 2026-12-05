@@ -22,6 +22,7 @@ import api from '@/lib/clientApi';
 import { getHomePathForRole, useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import SosButton from '@/components/SosButton';
+import VoiceCareAgent from '@/components/VoiceCareAgent';
 
 export default function HomePage() {
   const { user } = useAuth();
@@ -107,6 +108,7 @@ export default function HomePage() {
             <a href="/hormoneher.html" className="inline-flex items-center gap-2 rounded-xl border border-white/40 px-5 py-2.5 text-sm font-semibold hover:bg-white/15">
               HormoneHer screening <ArrowRight className="w-4 h-4" />
             </a>
+            <VoiceCareAgent variant="hero" />
             <SosButton variant="hero" />
           </div>
         </div>

@@ -34,6 +34,9 @@ function DailyRoutineInner() {
 
   useEffect(() => {
     loadData();
+    const handleRefresh = () => loadData();
+    window.addEventListener('vitalcare:routine-updated', handleRefresh);
+    return () => window.removeEventListener('vitalcare:routine-updated', handleRefresh);
   }, []);
 
   useEffect(() => {

@@ -18,6 +18,7 @@ import api from '@/lib/clientApi';
 import { useAuth } from '@/context/AuthContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import SosButton from '@/components/SosButton';
+import VoiceCareAgent from '@/components/VoiceCareAgent';
 
 function HealthDashboardInner() {
   const { user } = useAuth();
@@ -36,6 +37,9 @@ function HealthDashboardInner() {
 
   useEffect(() => {
     loadDashboard();
+    const handleRefresh = () => loadDashboard();
+    window.addEventListener('vitalcare:routine-updated', handleRefresh);
+    return () => window.removeEventListener('vitalcare:routine-updated', handleRefresh);
   }, []);
 
   const updateRoutine = async (patch) => {
@@ -75,6 +79,7 @@ function HealthDashboardInner() {
             <Link href="/store" className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs">
               Order Medicines
             </Link>
+            <VoiceCareAgent variant="dashboard" />
             <SosButton variant="dashboard" />
           </div>
         </div>

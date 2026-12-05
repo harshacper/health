@@ -26,6 +26,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useSocket } from '@/context/SocketContext';
 import SosButton from '@/components/SosButton';
+import VoiceCareAgent from '@/components/VoiceCareAgent';
 
 export default function AppShell({ children }) {
   const { user, logout } = useAuth();
@@ -131,6 +132,7 @@ export default function AppShell({ children }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <VoiceCareAgent variant="header" />
             <SosButton variant="header" />
             {(!user || user.role === 'patient') && (
               <Link
