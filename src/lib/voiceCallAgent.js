@@ -282,6 +282,16 @@ export async function startTwilioPhoneVerification({ phone, friendlyName = 'Vita
   if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
     throw new Error('Enter a valid phone number with country code (e.g. +919876543210).');
   }
+  const verifiedList = await getTwilioVerifiedNumbers();
+  if (verifiedList.some((v) => v.phoneNumber === normalized)) {
+    return {
+      alreadyVerified: true,
+      phone: normalized,
+      validationCode: '',
+      callSid: '',
+      message: `${normalized} is already verified on Twilio and ready for direct voice calls.`
+    };
+  }
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = process.env;
   const response = await fetch(
     `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/OutgoingCallerIds.json`,
