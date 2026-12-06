@@ -8,7 +8,7 @@ import { useSocket } from '@/context/SocketContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
 
 function DailyRoutineInner() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { socket, pushToast } = useSocket();
   const [routine, setRoutine] = useState(null);
   const [smsLogs, setSmsLogs] = useState([]);
@@ -18,17 +18,26 @@ function DailyRoutineInner() {
   const [sendingEmail, setSendingEmail] = useState(false);
   const [callingUser, setCallingUser] = useState(false);
   const [callMode, setCallMode] = useState('smart');
+  const [callPhone, setCallPhone] = useState('');
+  const [verifiedNumbers, setVerifiedNumbers] = useState([]);
   const [autoSendOnSave, setAutoSendOnSave] = useState(false);
   const [newMed, setNewMed] = useState({ name: '', dosage: '', time: '09:00' });
 
   const loadData = async () => {
     try {
-      const [routineRes, logsRes] = await Promise.all([
+      const [routineRes, logsRes, voiceInfoRes] = await Promise.all([
         api.get('/health/routine'),
-        api.get('/health/sms-agent/logs')
+        api.get('/health/sms-agent/logs'),
+        api.get('/voice-call').catch(() => ({ data: {} }))
       ]);
       setRoutine(routineRes.data.routine);
       setSmsLogs(logsRes.data.logs || []);
+      if (voiceInfoRes.data?.phone) {
+        setCallPhone((prev) => prev || voiceInfoRes.data.phone);
+      }
+      if (Array.isArray(voiceInfoRes.data?.verifiedNumbers)) {
+        setVerifiedNumbers(voiceInfoRes.data.verifiedNumbers);
+      }
     } finally {
       setLoading(false);
     }
@@ -80,13 +89,24 @@ function DailyRoutineInner() {
     }
   };
 
-  const runVoiceCallNow = async (selectedMode = callMode) => {
+  const runVoiceCallNow = async (selectedMode = callMode, phoneOverride = callPhone, savePhoneToProfile = false) => {
     setCallingUser(true);
     try {
       const res = await api.post('/voice-call', {
         callMode: selectedMode,
+        phone: (phoneOverride || '').trim(),
+        savePhone: savePhoneToProfile || Boolean((phoneOverride || '').trim() && phoneOverride !== user?.phone),
         tzOffsetMinutes: new Date().getTimezoneOffset()
       });
+      if (res.data.verifiedNumbers?.length) {
+        setVerifiedNumbers(res.data.verifiedNumbers);
+      }
+      if (res.data.phone) {
+        setCallPhone(res.data.phone);
+      }
+      if (savePhoneToProfile) {
+        await refreshUser?.();
+      }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('vitalcare:open-voice-call', {
@@ -96,7 +116,7 @@ function DailyRoutineInner() {
       }
       if (res.data.callStatus === 'initiated') {
         pushToast({
-          title: 'Twilio Voice Call Placed',
+          title: `Calling ${res.data.phone}`,
           message: res.data.notice
         });
       }
@@ -294,8 +314,18 @@ function DailyRoutineInner() {
             </label>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <div className="flex flex-col gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Registered Phone to Call</label>
+                <input
+                  type="tel"
+                  value={callPhone}
+                  onChange={(e) => setCallPhone(e.target.value)}
+                  placeholder="+919380268436"
+                  className="px-3 py-1.5 rounded-xl border border-neutral-300 text-xs bg-white font-semibold w-40"
+                />
+              </div>
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Scheduled Send Time</label>
                 <input
@@ -316,6 +346,30 @@ function DailyRoutineInner() {
               </label>
             </div>
 
+            {verifiedNumbers.length > 0 && !verifiedNumbers.some((v) => v.phoneNumber === callPhone) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                <span>
+                  Your Twilio Trial account dials verified numbers on your carrier phone:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {verifiedNumbers.map((v) => (
+                    <button
+                      key={v.phoneNumber}
+                      type="button"
+                      disabled={callingUser}
+                      onClick={() => {
+                        setCallPhone(v.phoneNumber);
+                        runVoiceCallNow(callMode, v.phoneNumber, true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]"
+                    >
+                      Use {v.phoneNumber} &amp; Call Real Phone
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="AI Voice Call Mode"
@@ -329,12 +383,12 @@ function DailyRoutineInner() {
               </select>
               <button
                 type="button"
-                onClick={() => runVoiceCallNow(callMode)}
+                onClick={() => runVoiceCallNow(callMode, callPhone, false)}
                 disabled={callingUser}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
-                {callingUser ? 'Calling...' : 'AI Call Routine Now'}
+                {callingUser ? 'Dialing...' : 'AI Call Routine Now'}
               </button>
               <button
                 type="button"

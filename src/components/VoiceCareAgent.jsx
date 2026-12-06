@@ -149,6 +149,9 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       phase: 'ringing',
       phone: voiceCallData.phone || user?.phone || 'Your Device',
       callStatus: voiceCallData.callStatus,
+      callSid: voiceCallData.callSid || '',
+      twilioTrialRestricted: Boolean(voiceCallData.twilioTrialRestricted),
+      verifiedNumbers: Array.isArray(voiceCallData.verifiedNumbers) ? voiceCallData.verifiedNumbers : [],
       callMode: voiceCallData.callMode || 'smart',
       clock: voiceCallData.clock || null,
       segments,
@@ -166,6 +169,17 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       callTimerRef.current = setInterval(() => {
         setCallSeconds((s) => s + 1);
       }, 1000);
+
+      // When Twilio placed a real carrier phone call, let the mobile phone speak TwiML
+      // instead of overlapping with browser speechSynthesis.
+      if (voiceCallData.callStatus === 'initiated') {
+        callFallbackTimerRef.current = setTimeout(() => {
+          if (!callCancelRef.current) {
+            endActiveCall(`Phone call to ${voiceCallData.phone} delivered & auto-hung up`);
+          }
+        }, 35000);
+        return;
+      }
 
       const speakSegment = (idx) => {
         if (callCancelRef.current) return;
@@ -254,7 +268,7 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     return () => window.removeEventListener('vitalcare:open-voice-call', handleOpenCallEvent);
   }, [variant, user, slowVoice]);
 
-  const handleTriggerDirectCall = async (callMode = 'smart') => {
+  const handleTriggerDirectCall = async (callMode = 'smart', targetPhone = '', savePhone = false) => {
     if (busy) return;
     if (!user) {
       setOpen(false);
@@ -265,6 +279,8 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     try {
       const res = await api.post('/voice-call', {
         callMode,
+        phone: targetPhone,
+        savePhone,
         tzOffsetMinutes: new Date().getTimezoneOffset()
       });
       const data = res.data;
@@ -524,17 +540,21 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                       <div>
                         <p className="text-sm font-extrabold">
                           {activeCall.phase === 'ringing'
-                            ? `Calling ${activeCall.phone}...`
+                            ? `Dialing ${activeCall.phone}...`
                             : activeCall.phase === 'connected'
-                              ? `AI Routine Call Active • ${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`
+                              ? activeCall.callStatus === 'initiated'
+                                ? `Real Phone Call Ringing ${activeCall.phone} • ${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`
+                                : `AI Routine Call Active • ${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`
                               : activeCall.endReason || 'Call Ended'}
                         </p>
                         <p className="text-xs text-neutral-300">
                           {activeCall.phase === 'ended'
                             ? 'Routine explanation finished and call hung up automatically.'
-                            : activeCall.clock
-                              ? `Explaining ${activeCall.clock.periodTitle} (${activeCall.clock.currentTimeLabel}) & daily plan — auto-cuts when finished.`
-                              : 'Explaining daily routine & ML forecast — auto-cuts at end.'}
+                            : activeCall.callStatus === 'initiated'
+                              ? 'Answer your mobile phone — Twilio Voice is speaking your routine and auto-cuts on finish.'
+                              : activeCall.clock
+                                ? `Explaining ${activeCall.clock.periodTitle} (${activeCall.clock.currentTimeLabel}) & daily plan — auto-cuts when finished.`
+                                : 'Explaining daily routine & ML forecast — auto-cuts at end.'}
                         </p>
                       </div>
                     </div>
@@ -557,6 +577,27 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                       </button>
                     )}
                   </div>
+
+                  {activeCall.twilioTrialRestricted && activeCall.verifiedNumbers?.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-950/70 border border-amber-500/50 px-3 py-2 text-xs text-amber-100">
+                      <span>
+                        Profile phone ({activeCall.phone}) is unverified on Twilio Trial. Call your verified phone instead:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeCall.verifiedNumbers.map((v) => (
+                          <button
+                            key={v.phoneNumber}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleTriggerDirectCall(activeCall.callMode || 'smart', v.phoneNumber, true)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]"
+                          >
+                            Call {v.phoneNumber} Now
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
                     {(activeCall.segments || []).map((seg, idx) => {

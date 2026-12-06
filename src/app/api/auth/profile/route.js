@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { isSupabaseConfigured, requireAuth } from '@/lib/auth';
+import { normalizePhone } from '@/lib/smsAgent';
 import { createClient } from '@/utils/supabase/server';
 
 export async function PUT(request) {
@@ -13,7 +14,7 @@ export async function PUT(request) {
 
     const nextValues = {
       name: body.name ?? current.name,
-      phone: body.phone ?? current.phone,
+      phone: body.phone !== undefined ? normalizePhone(body.phone) : current.phone,
       address: body.address ?? current.address,
       age: body.age !== undefined && body.age !== '' ? Number(body.age) : current.age,
       height_cm: body.height_cm !== undefined && body.height_cm !== '' ? Number(body.height_cm) : current.height_cm,

@@ -9,6 +9,7 @@ import {
   syncSupabaseProfile
 } from '@/lib/auth';
 import { createNotification } from '@/lib/socket';
+import { normalizePhone } from '@/lib/smsAgent';
 import { createClient } from '@/utils/supabase/server';
 
 export async function POST(request) {
@@ -51,6 +52,7 @@ export async function POST(request) {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhone = normalizePhone(phone);
 
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
     if (existing) {
@@ -62,7 +64,7 @@ export async function POST(request) {
       const metadata = {
         name: name.trim(),
         role,
-        phone,
+        phone: normalizedPhone,
         address,
         age: age ? Number(age) : null,
         height_cm: height_cm ? Number(height_cm) : null,
@@ -131,7 +133,7 @@ export async function POST(request) {
         normalizedEmail,
         passwordHash,
         role,
-        phone,
+        normalizedPhone,
         address,
         age ? Number(age) : null,
         height_cm ? Number(height_cm) : null,

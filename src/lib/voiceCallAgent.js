@@ -227,16 +227,39 @@ export function escapeXml(str) {
 export function buildRoutineTwiml(script) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  <Pause length="1"/>
   <Say voice="Polly.Aditi" language="en-IN">${escapeXml(script)}</Say>
   <Pause length="1"/>
   <Hangup/>
 </Response>`;
 }
 
+export async function getTwilioVerifiedNumbers() {
+  if (!hasSmsSettings()) return [];
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = process.env;
+  try {
+    const res = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/OutgoingCallerIds.json`,
+      {
+        headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+        signal: AbortSignal.timeout(10000)
+      }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.outgoing_caller_ids || []).map((item) => ({
+      phoneNumber: item.phone_number,
+      friendlyName: item.friendly_name || item.phone_number
+    }));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Initiates an outbound Twilio Programmable Voice call that reads the user's time-aware
- * or full daily routine and hangs up (<Hangup/>), falling back seamlessly to the live
- * interactive in-app AI Voice Call UI whenever Twilio trial limits apply.
+ * or full daily routine and hangs up (<Hangup/>), falling back cleanly to the live
+ * interactive in-app AI Voice Call UI when carrier calling is unavailable on Twilio Trial.
  */
 export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMode = 'smart', tzOffsetMinutes }) {
   const { user, routine, todayPlan, ml, clock, segments, allSegments, script } = buildDailyRoutineCallPayload(userId, {
@@ -249,6 +272,9 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
   let callStatus = 'simulated_in_app';
   let callSid = '';
   let notice = '';
+  let twilioErrorCode = 0;
+  let twilioTrialRestricted = false;
+  let verifiedNumbers = [];
 
   if (hasSmsSettings() && /^\+[1-9]\d{7,14}$/.test(normalized)) {
     const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = process.env;
@@ -266,19 +292,27 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
       if (response.ok && data.sid) {
         callStatus = 'initiated';
         callSid = data.sid;
-        notice = `Calling ${normalized} via Twilio Voice — explaining your ${clock.periodTitle.toLowerCase()} & daily routine, then hanging up automatically.`;
+        notice = `Dialing ${normalized} via Twilio Voice now — it will speak your ${clock.periodTitle.toLowerCase()} & daily routine and cut the call automatically.`;
       } else {
-        const code = Number(data.code || data.error_code || response.status);
-        notice =
-          code === 21608 || code === 21219
-            ? `Live in-app AI Call active (verify ${normalized} in Twilio Console to also ring your carrier phone). Explaining your ${clock.periodTitle} & daily plan now.`
-            : `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
+        twilioErrorCode = Number(data.code || data.error_code || response.status);
+        if (twilioErrorCode === 21608 || twilioErrorCode === 21219) {
+          twilioTrialRestricted = true;
+          verifiedNumbers = await getTwilioVerifiedNumbers();
+          notice = verifiedNumbers.length
+            ? `Twilio Trial cannot ring unverified ${normalized}. Select verified phone ${verifiedNumbers[0].phoneNumber} to place a real carrier call, or listen live below.`
+            : `Twilio Trial only dials numbers verified in Twilio Console (${normalized} is unverified).`;
+        } else {
+          notice = `Carrier call unavailable (code ${twilioErrorCode}). Running live in-app AI Voice Call for your ${clock.periodTitle}.`;
+        }
       }
     } catch {
-      notice = `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
+      notice = `Could not reach carrier right now. Running live in-app AI Voice Call for your ${clock.periodTitle}.`;
     }
   } else {
-    notice = `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
+    verifiedNumbers = await getTwilioVerifiedNumbers();
+    notice = /^\+[1-9]\d{7,14}$/.test(normalized)
+      ? `Running live in-app AI Voice Call for your ${clock.periodTitle}.`
+      : `Add a valid registered phone number with country code (e.g. +91...) to ring your mobile phone.`;
   }
 
   db.prepare(`
@@ -291,15 +325,15 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
     script,
     callSid,
     callStatus === 'initiated' ? 'submitted' : 'completed_in_app',
-    ''
+    twilioTrialRestricted ? `Twilio Trial 21219: verify ${normalized}` : ''
   );
 
   createNotification({
     userId,
-    title: callStatus === 'initiated' ? 'AI Routine Call Placed' : `${clock.periodTitle} AI Call`,
+    title: callStatus === 'initiated' ? `Calling ${normalized}` : `${clock.periodTitle} AI Call`,
     message:
       callStatus === 'initiated'
-        ? `VitalCare AI called ${normalized} with your ${clock.periodTitle} (${todayPlan.day}) and hung up automatically.`
+        ? `VitalCare AI dialed ${normalized} with your ${clock.periodTitle} (${todayPlan.day}) and auto-hangup.`
         : `AI Voice Call explained your ${clock.periodTitle} & ${todayPlan.day} plan (ML forecast: ${ml.forecast.predictedTomorrowScore}%).`,
     type: 'health'
   });
@@ -309,6 +343,9 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
     callSid,
     phone: normalized || user.phone || 'In-App Voice',
     autoHangup: true,
+    twilioErrorCode,
+    twilioTrialRestricted,
+    verifiedNumbers,
     callMode,
     clock,
     notice,
