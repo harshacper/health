@@ -20,6 +20,8 @@ function DailyRoutineInner() {
   const [callMode, setCallMode] = useState('smart');
   const [callPhone, setCallPhone] = useState('');
   const [verifiedNumbers, setVerifiedNumbers] = useState([]);
+  const [verifyingPhone, setVerifyingPhone] = useState(false);
+  const [verificationResult, setVerificationResult] = useState(null);
   const [autoSendOnSave, setAutoSendOnSave] = useState(false);
   const [newMed, setNewMed] = useState({ name: '', dosage: '', time: '09:00' });
 
@@ -126,6 +128,28 @@ function DailyRoutineInner() {
       pushToast({ title: 'Voice Call Error', message: err.response?.data?.error || 'Could not place AI call.' });
     } finally {
       setCallingUser(false);
+    }
+  };
+
+  const verifyCallPhone = async () => {
+    const target = (callPhone || user?.phone || '').trim();
+    if (!target || verifyingPhone) return;
+    setVerifyingPhone(true);
+    setVerificationResult(null);
+    try {
+      const res = await api.post('/voice-call/verify', { phone: target });
+      setVerificationResult(res.data);
+      pushToast({
+        title: res.data.alreadyVerified ? 'Phone Already Verified' : `Enter Code: ${res.data.validationCode}`,
+        message: res.data.message
+      });
+      if (res.data.alreadyVerified) {
+        await loadData();
+      }
+    } catch (err) {
+      pushToast({ title: 'Verification Error', message: err.response?.data?.error || 'Could not start Twilio verification call.' });
+    } finally {
+      setVerifyingPhone(false);
     }
   };
 
@@ -392,6 +416,14 @@ function DailyRoutineInner() {
               </button>
               <button
                 type="button"
+                onClick={verifyCallPhone}
+                disabled={verifyingPhone || !callPhone.trim()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+              >
+                {verifyingPhone ? 'Calling Code...' : 'Verify Phone on Twilio'}
+              </button>
+              <button
+                type="button"
                 onClick={runSmsAgentNow}
                 disabled={sendingEmail}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold shadow-sm"
@@ -400,6 +432,17 @@ function DailyRoutineInner() {
                 {sendingEmail ? 'Dispatching...' : 'Send Food & Rx SMS Now'}
               </button>
             </div>
+
+            {verificationResult && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                <span>{verificationResult.message}</span>
+                {verificationResult.validationCode && (
+                  <span className="px-3 py-1 rounded-lg bg-emerald-700 text-white font-extrabold tracking-widest text-sm">
+                    Code: {verificationResult.validationCode}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </form>

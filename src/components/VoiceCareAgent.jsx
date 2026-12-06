@@ -78,6 +78,7 @@ export default function VoiceCareAgent({ variant = 'header' }) {
   const [input, setInput] = useState('');
   const [activeCall, setActiveCall] = useState(null);
   const [callSeconds, setCallSeconds] = useState(0);
+  const [verifyCodeInfo, setVerifyCodeInfo] = useState(null);
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
@@ -139,6 +140,7 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     clearTimeout(callRingTimerRef.current);
     clearTimeout(callFallbackTimerRef.current);
     setCallSeconds(0);
+    setVerifyCodeInfo(null);
 
     const segments =
       Array.isArray(voiceCallData.segments) && voiceCallData.segments.length
@@ -299,6 +301,29 @@ export default function VoiceCareAgent({ variant = 'header' }) {
       const errMsg = err.response?.data?.error || 'Could not initiate routine voice call.';
       setMessages((prev) => [...prev, { id: `ce-${Date.now()}`, sender: 'agent', badge: 'Call Notice', text: errMsg }]);
       speakText(errMsg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyNumberNow = async (phoneToVerify) => {
+    if (!phoneToVerify || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.post('/voice-call/verify', { phone: phoneToVerify });
+      setVerifyCodeInfo(res.data);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ver-${Date.now()}`,
+          sender: 'agent',
+          badge: res.data.alreadyVerified ? 'Verified' : `Verification Code: ${res.data.validationCode}`,
+          text: res.data.message
+        }
+      ]);
+    } catch (err) {
+      const msg = err.response?.data?.error || 'Could not start phone verification call.';
+      setMessages((prev) => [...prev, { id: `vere-${Date.now()}`, sender: 'agent', badge: 'Notice', text: msg }]);
     } finally {
       setBusy(false);
     }
@@ -584,6 +609,14 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                         Profile phone ({activeCall.phone}) is unverified on Twilio Trial. Call your verified phone instead:
                       </span>
                       <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleVerifyNumberNow(activeCall.phone)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px]"
+                        >
+                          Verify {activeCall.phone} Now
+                        </button>
                         {activeCall.verifiedNumbers.map((v) => (
                           <button
                             key={v.phoneNumber}
@@ -596,6 +629,17 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                           </button>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {verifyCodeInfo && (
+                    <div className="rounded-xl bg-emerald-950/80 border border-emerald-500/60 px-3 py-2 text-xs text-emerald-100 flex items-center justify-between gap-2">
+                      <span>{verifyCodeInfo.message}</span>
+                      {verifyCodeInfo.validationCode && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold tracking-widest">
+                          {verifyCodeInfo.validationCode}
+                        </span>
+                      )}
                     </div>
                   )}
 

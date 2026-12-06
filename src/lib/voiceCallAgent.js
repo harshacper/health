@@ -256,19 +256,84 @@ export async function getTwilioVerifiedNumbers() {
   }
 }
 
+async function placeTwilioVoiceCall({ sid, token, from, to, twiml }) {
+  const response = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+      body: new URLSearchParams({ To: to, From: from, Twiml: twiml }),
+      signal: AbortSignal.timeout(20000)
+    }
+  );
+  const data = await response.json();
+  return { ok: response.ok, status: response.status, data };
+}
+
+/**
+ * Triggers Twilio's Caller ID verification call to a user's unverified phone number.
+ * Twilio rings the user's phone and asks them to enter the returned 6-digit validationCode.
+ */
+export async function startTwilioPhoneVerification({ phone, friendlyName = 'VitalCare User' }) {
+  if (!hasSmsSettings()) {
+    throw new Error('Twilio credentials are not configured on the server.');
+  }
+  const normalized = normalizePhone(phone);
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
+    throw new Error('Enter a valid phone number with country code (e.g. +919876543210).');
+  }
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = process.env;
+  const response = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/OutgoingCallerIds.json`,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
+      body: new URLSearchParams({
+        PhoneNumber: normalized,
+        FriendlyName: friendlyName || normalized
+      }),
+      signal: AbortSignal.timeout(20000)
+    }
+  );
+  const data = await response.json();
+  if (!response.ok || !data.validation_code) {
+    const code = Number(data.code || data.error_code || response.status);
+    if (code === 21450) {
+      return {
+        alreadyVerified: true,
+        phone: normalized,
+        validationCode: '',
+        callSid: '',
+        message: `${normalized} is already verified on Twilio and ready for direct voice calls.`
+      };
+    }
+    throw new Error(data.message || `Could not start verification call (code ${code}).`);
+  }
+
+  return {
+    alreadyVerified: false,
+    phone: normalized,
+    validationCode: String(data.validation_code),
+    callSid: data.call_sid || '',
+    message: `Twilio is calling ${normalized} now. Pick up and enter the 6-digit code ${data.validation_code} on your phone keypad to enable direct calls.`
+  };
+}
+
 /**
  * Initiates an outbound Twilio Programmable Voice call that reads the user's time-aware
- * or full daily routine and hangs up (<Hangup/>), falling back cleanly to the live
- * interactive in-app AI Voice Call UI when carrier calling is unavailable on Twilio Trial.
+ * or full daily routine and hangs up (<Hangup/>). Automatically routes demo placeholder
+ * calls (+919845011223) to the account's verified Twilio caller ID when available.
  */
 export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMode = 'smart', tzOffsetMinutes }) {
   const { user, routine, todayPlan, ml, clock, segments, allSegments, script } = buildDailyRoutineCallPayload(userId, {
     callMode,
     tzOffsetMinutes
   });
-  const normalized = normalizePhone(targetPhone || user.phone || '');
+  const requestedExplicitPhone = normalizePhone(targetPhone || '');
+  const normalized = normalizePhone(requestedExplicitPhone || user.phone || '');
   const twiml = buildRoutineTwiml(script);
 
+  let finalPhone = normalized;
   let callStatus = 'simulated_in_app';
   let callSid = '';
   let notice = '';
@@ -279,28 +344,36 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
   if (hasSmsSettings() && /^\+[1-9]\d{7,14}$/.test(normalized)) {
     const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = process.env;
     try {
-      const response = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`,
-        {
-          method: 'POST',
-          headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64') },
-          body: new URLSearchParams({ To: normalized, From: from, Twiml: twiml }),
-          signal: AbortSignal.timeout(20000)
-        }
-      );
-      const data = await response.json();
-      if (response.ok && data.sid) {
+      const attempt = await placeTwilioVoiceCall({ sid, token, from, to: normalized, twiml });
+      if (attempt.ok && attempt.data.sid) {
         callStatus = 'initiated';
-        callSid = data.sid;
-        notice = `Dialing ${normalized} via Twilio Voice now — it will speak your ${clock.periodTitle.toLowerCase()} & daily routine and cut the call automatically.`;
+        callSid = attempt.data.sid;
+        notice = `Dialing ${normalized} via Twilio Voice now — speaking your ${clock.periodTitle.toLowerCase()} & daily routine and cutting the call automatically.`;
       } else {
-        twilioErrorCode = Number(data.code || data.error_code || response.status);
+        twilioErrorCode = Number(attempt.data.code || attempt.data.error_code || attempt.status);
         if (twilioErrorCode === 21608 || twilioErrorCode === 21219) {
-          twilioTrialRestricted = true;
           verifiedNumbers = await getTwilioVerifiedNumbers();
-          notice = verifiedNumbers.length
-            ? `Twilio Trial cannot ring unverified ${normalized}. Select verified phone ${verifiedNumbers[0].phoneNumber} to place a real carrier call, or listen live below.`
-            : `Twilio Trial only dials numbers verified in Twilio Console (${normalized} is unverified).`;
+          const isDemoPlaceholder =
+            (normalized === '+919845011223' || user.email === 'patient@vitalcare.com') &&
+            (!requestedExplicitPhone || requestedExplicitPhone === '+919845011223');
+
+          if (isDemoPlaceholder && verifiedNumbers.length > 0) {
+            const verifiedTarget = verifiedNumbers[0].phoneNumber;
+            const retry = await placeTwilioVoiceCall({ sid, token, from, to: verifiedTarget, twiml });
+            if (retry.ok && retry.data.sid) {
+              finalPhone = verifiedTarget;
+              callStatus = 'initiated';
+              callSid = retry.data.sid;
+              notice = `Demo placeholder replaced — dialing your verified mobile ${verifiedTarget} directly via Twilio Voice! Answer to hear your ${clock.periodTitle} & daily plan.`;
+            }
+          }
+
+          if (callStatus !== 'initiated') {
+            twilioTrialRestricted = true;
+            notice = verifiedNumbers.length
+              ? `Twilio Trial cannot ring unverified ${normalized}. Tap "Verify ${normalized} via Call" (enter 6-digit code once) or call verified ${verifiedNumbers[0].phoneNumber}.`
+              : `Twilio Trial requires verifying ${normalized} once via phone call before carrier calls can connect.`;
+          }
         } else {
           notice = `Carrier call unavailable (code ${twilioErrorCode}). Running live in-app AI Voice Call for your ${clock.periodTitle}.`;
         }
@@ -320,7 +393,7 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
     VALUES (?, ?, ?, ?, 'voice_call_agent', ?, ?, ?)
   `).run(
     userId,
-    normalized || user.email,
+    finalPhone || user.email,
     `AI Voice Call: ${clock.periodTitle} (${todayPlan.day})`,
     script,
     callSid,
@@ -330,10 +403,10 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
 
   createNotification({
     userId,
-    title: callStatus === 'initiated' ? `Calling ${normalized}` : `${clock.periodTitle} AI Call`,
+    title: callStatus === 'initiated' ? `Calling ${finalPhone}` : `${clock.periodTitle} AI Call`,
     message:
       callStatus === 'initiated'
-        ? `VitalCare AI dialed ${normalized} with your ${clock.periodTitle} (${todayPlan.day}) and auto-hangup.`
+        ? `VitalCare AI dialed ${finalPhone} with your ${clock.periodTitle} (${todayPlan.day}) and auto-hangup.`
         : `AI Voice Call explained your ${clock.periodTitle} & ${todayPlan.day} plan (ML forecast: ${ml.forecast.predictedTomorrowScore}%).`,
     type: 'health'
   });
@@ -341,7 +414,7 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMo
   return {
     callStatus,
     callSid,
-    phone: normalized || user.phone || 'In-App Voice',
+    phone: finalPhone || user.phone || 'In-App Voice',
     autoHangup: true,
     twilioErrorCode,
     twilioTrialRestricted,
