@@ -15,7 +15,11 @@ export function hasSmsSettings() {
 }
 
 export function normalizePhone(phone) {
-  return String(phone || '').replace(/[\s()-]/g, '').trim();
+  const cleaned = String(phone || '').replace(/[\s()-]/g, '').trim();
+  if (/^[6-9]\d{9}$/.test(cleaned)) {
+    return `+91${cleaned}`;
+  }
+  return cleaned;
 }
 
 export async function sendRawSms(phone, body) {

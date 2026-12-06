@@ -10,7 +10,9 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const result = await triggerRoutineVoiceCall({
       userId: user.id,
-      targetPhone: body.phone || ''
+      targetPhone: body.phone || '',
+      callMode: body.callMode || 'smart',
+      tzOffsetMinutes: typeof body.tzOffsetMinutes === 'number' ? body.tzOffsetMinutes : undefined
     });
     return NextResponse.json(result);
   } catch (err) {

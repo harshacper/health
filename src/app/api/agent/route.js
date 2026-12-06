@@ -93,11 +93,22 @@ export async function POST(request) {
           replyText: 'Please sign in first so I can call you with your personal daily routine.'
         });
       }
-      const callData = await triggerRoutineVoiceCall({ userId: authUser.id });
+      const lower = transcript.toLowerCase();
+      const callMode = /\b(right now|this time|that time|current time|now)\b/i.test(lower)
+        ? 'current_time'
+        : /\b(full|whole|entire|daily plan)\b/i.test(lower)
+          ? 'daily_plan'
+          : 'smart';
+      const callData = await triggerRoutineVoiceCall({
+        userId: authUser.id,
+        callMode,
+        tzOffsetMinutes: typeof body.tzOffsetMinutes === 'number' ? body.tzOffsetMinutes : undefined
+      });
       return NextResponse.json({
         intent: 'voice_call',
-        badge: callData.callStatus === 'initiated' ? 'Calling Phone...' : 'AI Call Active',
+        badge: callData.callStatus === 'initiated' ? 'Calling Phone...' : `${callData.clock?.periodTitle || 'AI Call Active'}`,
         voiceCall: callData,
+        mlInsights: callData.ml,
         mlConfidence: parsed.mlConfidence,
         replyText: callData.notice
       });

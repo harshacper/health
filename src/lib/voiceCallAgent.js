@@ -13,7 +13,55 @@ function formatTimeSpoken(hhmm) {
   return m === 0 ? `${hour12} ${suffix}` : `${hour12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
-export function buildDailyRoutineCallPayload(userId) {
+function toMinutes(hhmm, fallback = 480) {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return fallback;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/**
+ * Computes the user's local wall-clock date/hour.
+ * Defaults to India Standard Time (+05:30) when called without client offset on UTC servers.
+ */
+function resolveLocalClock(tzOffsetMinutes) {
+  const nowUtcMs = Date.now();
+  const offsetFromUtcMins =
+    typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)
+      ? -tzOffsetMinutes
+      : 330; // Default IST (+05:30)
+  const shifted = new Date(nowUtcMs + offsetFromUtcMins * 60000);
+  const hour = shifted.getUTCHours();
+  const minute = shifted.getUTCMinutes();
+  const dayIndex = shifted.getUTCDay();
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const hour12 = hour % 12 || 12;
+  const currentTimeLabel = `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
+
+  let periodKey = 'morning';
+  let periodTitle = 'Morning Routine';
+  if (hour >= 12 && hour < 17) {
+    periodKey = 'afternoon';
+    periodTitle = 'Afternoon Routine';
+  } else if (hour >= 17 && hour < 21) {
+    periodKey = 'evening';
+    periodTitle = 'Evening Routine';
+  } else if (hour >= 21 || hour < 5) {
+    periodKey = 'night';
+    periodTitle = 'Night & Bedtime Routine';
+  }
+
+  return { hour, minute, totalMins: hour * 60 + minute, dayIndex, currentTimeLabel, periodKey, periodTitle };
+}
+
+function getMedPeriod(hhmm) {
+  const mins = toMinutes(hhmm, 540);
+  if (mins < 720) return 'morning';
+  if (mins < 1020) return 'afternoon';
+  if (mins < 1260) return 'evening';
+  return 'night';
+}
+
+export function buildDailyRoutineCallPayload(userId, options = {}) {
   initSchema();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) throw new Error('User account not found.');
@@ -28,8 +76,14 @@ export function buildDailyRoutineCallPayload(userId) {
     dietaryPreference: user.dietary_preference || 'both',
     allergies: user.allergies || ''
   });
+
+  const callMode = ['current_time', 'daily_plan', 'smart'].includes(options.callMode)
+    ? options.callMode
+    : 'smart';
+  const clock = resolveLocalClock(options.tzOffsetMinutes);
+
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const todayName = dayNames[new Date().getDay()];
+  const todayName = dayNames[clock.dayIndex];
   const todayPlan = nutrition.weeklyPlan.find((p) => p.day === todayName) || nutrition.weeklyPlan[0];
 
   const ml = buildMlHealthInsights({ routine, history });
@@ -37,23 +91,128 @@ export function buildDailyRoutineCallPayload(userId) {
   const pendingMeds = meds.filter((m) => !m.takenToday);
   const firstName = (user.name || 'Friend').split(' ')[0];
 
-  const medSentence = pendingMeds.length
-    ? `You have ${pendingMeds.length} medicine reminder remaining today: ${pendingMeds
-        .map((m) => `${m.name} at ${formatTimeSpoken(m.time)}`)
-        .join(', ')}.`
-    : 'All of your scheduled medicines are already taken for today.';
+  const remainingWater = Math.max(0, Number(routine.water_goal_glasses || 8) - Number(routine.water_consumed || 0));
+  const remainingWalk = Math.max(0, Number(routine.walk_goal_minutes || 30) - Number(routine.walk_completed_minutes || 0));
 
-  const script = [
-    `Hello ${firstName}, this is your VitalCare AI Care Assistant calling with your daily routine for ${todayPlan.day}.`,
-    `Your hydration goal is ${routine.water_goal_glasses} glasses of water, and you have logged ${routine.water_consumed} so far.`,
-    `Your walk goal is ${routine.walk_goal_minutes} minutes, with ${routine.walk_completed_minutes} minutes completed, and your sleep goal is ${routine.sleep_goal_hours} hours.`,
-    medSentence,
-    `For today's meals, we suggest ${todayPlan.breakfast.name} for breakfast, ${todayPlan.lunch.name} for lunch, and ${todayPlan.dinner.name} for dinner.`,
-    `Our machine learning wellness forecast predicts ${ml.forecast.predictedTomorrowScore} percent for tomorrow, with ${ml.risk.riskLevel} adherence risk. ${ml.risk.recommendation}`,
-    `Thank you for staying healthy with VitalCare. Goodbye!`
-  ].join(' ');
+  const formatMedList = (list) =>
+    list.map((m) => `${m.name} (${m.dosage}) at ${formatTimeSpoken(m.time)}`).join(', ');
 
-  return { user, routine, todayPlan, ml, script };
+  const morningMeds = meds.filter((m) => getMedPeriod(m.time) === 'morning');
+  const afternoonMeds = meds.filter((m) => getMedPeriod(m.time) === 'afternoon');
+  const eveningMeds = meds.filter((m) => getMedPeriod(m.time) === 'evening');
+  const nightMeds = meds.filter((m) => getMedPeriod(m.time) === 'night');
+  const currentPeriodPendingMeds = pendingMeds.filter((m) => getMedPeriod(m.time) === clock.periodKey);
+
+  const mealForPeriod = {
+    morning: `For breakfast, have ${todayPlan.breakfast.name}.`,
+    afternoon: `For lunch, have ${todayPlan.lunch.name}, plus ${todayPlan.snack.name} in the late afternoon.`,
+    evening: `For dinner tonight, enjoy ${todayPlan.dinner.name}.`,
+    night: `Keep dinner light (${todayPlan.dinner.name}) and hydrate gently before resting.`
+  };
+
+  const actionForPeriod = {
+    morning: `Start your morning at ${formatTimeSpoken(routine.morning_reminder_time)} with warm water. You still have ${remainingWater} glasses of water left for today's ${routine.water_goal_glasses}-glass goal.`,
+    afternoon: `Mid-day check: you have logged ${routine.water_consumed} of ${routine.water_goal_glasses} water glasses. Sip water every ${routine.water_reminder_interval_mins} minutes.`,
+    evening:
+      remainingWalk > 0
+        ? `It is exercise walk time around ${formatTimeSpoken(routine.exercise_reminder_time)}. You still need ${remainingWalk} minutes of walking to finish today's ${routine.walk_goal_minutes}-minute goal.`
+        : `Great job completing your ${routine.walk_goal_minutes}-minute walk today! Relax and prepare for dinner.`,
+    night: `Bedtime is scheduled at ${formatTimeSpoken(routine.sleep_reminder_time)} for your ${routine.sleep_goal_hours}-hour sleep goal. Wind down away from screens.`
+  };
+
+  const currentMedLine = currentPeriodPendingMeds.length
+    ? `Medicines due in this ${clock.periodKey} window: ${formatMedList(currentPeriodPendingMeds)}.`
+    : pendingMeds.length
+      ? `No dose is overdue for this ${clock.periodKey} slot; next pending dose later today: ${formatMedList(pendingMeds.slice(0, 2))}.`
+      : 'All scheduled medicines for today are already marked taken.';
+
+  const segments = [
+    {
+      id: 'greeting',
+      title: `Right Now (${clock.currentTimeLabel} • ${todayPlan.day})`,
+      periodLabel: clock.periodTitle,
+      activeNow: true,
+      text: `Hello ${firstName}, this is your VitalCare AI Care Assistant calling at ${clock.currentTimeLabel} with your ${todayPlan.day} ${clock.periodTitle.toLowerCase()}.`
+    },
+    {
+      id: 'that_time',
+      title: `This Time Action (${clock.periodTitle})`,
+      periodLabel: 'Active Now',
+      activeNow: true,
+      text: `${actionForPeriod[clock.periodKey]} ${mealForPeriod[clock.periodKey]} ${currentMedLine}`
+    },
+    {
+      id: 'morning',
+      title: `Morning Plan (${formatTimeSpoken(routine.morning_reminder_time)})`,
+      periodLabel: 'Morning',
+      activeNow: clock.periodKey === 'morning',
+      text: `Morning routine: wake up at ${formatTimeSpoken(routine.morning_reminder_time)}, breakfast is ${todayPlan.breakfast.name}${
+        morningMeds.length ? `, and morning medicine: ${formatMedList(morningMeds)}` : ''
+      }.`
+    },
+    {
+      id: 'afternoon',
+      title: 'Afternoon Plan (12:00 PM – 5:00 PM)',
+      periodLabel: 'Afternoon',
+      activeNow: clock.periodKey === 'afternoon',
+      text: `Afternoon routine: lunch is ${todayPlan.lunch.name}, snack is ${todayPlan.snack.name}${
+        afternoonMeds.length ? `, and afternoon medicine: ${formatMedList(afternoonMeds)}` : ''
+      }.`
+    },
+    {
+      id: 'evening',
+      title: `Evening Plan (${formatTimeSpoken(routine.exercise_reminder_time)})`,
+      periodLabel: 'Evening',
+      activeNow: clock.periodKey === 'evening',
+      text: `Evening routine: ${routine.walk_goal_minutes}-minute walk at ${formatTimeSpoken(routine.exercise_reminder_time)} (${routine.walk_completed_minutes} mins done), dinner is ${todayPlan.dinner.name}${
+        eveningMeds.length ? `, and evening medicine: ${formatMedList(eveningMeds)}` : ''
+      }.`
+    },
+    {
+      id: 'night',
+      title: `Night & Sleep (${formatTimeSpoken(routine.sleep_reminder_time)})`,
+      periodLabel: 'Night',
+      activeNow: clock.periodKey === 'night',
+      text: `Night routine: bedtime at ${formatTimeSpoken(routine.sleep_reminder_time)} for ${routine.sleep_goal_hours} hours of sleep${
+        nightMeds.length ? `, and night medicine: ${formatMedList(nightMeds)}` : ''
+      }.`
+    },
+    {
+      id: 'ml_tip',
+      title: `ML Forecast (${ml.forecast.predictedTomorrowScore}% Tomorrow)`,
+      periodLabel: 'ML Insight',
+      activeNow: false,
+      text: `Machine learning forecast: ${ml.forecast.predictedTomorrowScore} percent wellness tomorrow with ${ml.risk.riskLevel} adherence risk. Priority tip: ${ml.risk.recommendation}`
+    },
+    {
+      id: 'closing',
+      title: 'Auto-Cut Ending',
+      periodLabel: 'Goodbye',
+      activeNow: false,
+      text: 'Thank you for staying healthy with VitalCare. Hanging up the call now. Goodbye!'
+    }
+  ];
+
+  const selectedSegments =
+    callMode === 'current_time'
+      ? segments.filter((s) => ['greeting', 'that_time', 'ml_tip', 'closing'].includes(s.id))
+      : callMode === 'daily_plan'
+        ? segments.filter((s) => ['greeting', 'morning', 'afternoon', 'evening', 'night', 'ml_tip', 'closing'].includes(s.id))
+        : segments;
+
+  const script = selectedSegments.map((s) => s.text).join(' ');
+
+  return {
+    user,
+    routine,
+    todayPlan,
+    ml,
+    callMode,
+    clock,
+    segments: selectedSegments,
+    allSegments: segments,
+    script
+  };
 }
 
 export function escapeXml(str) {
@@ -75,11 +234,15 @@ export function buildRoutineTwiml(script) {
 }
 
 /**
- * Initiates an outbound Twilio Programmable Voice call that reads the user's daily routine
- * and hangs up (<Hangup/>), falling back gracefully to an interactive in-app AI call on trial 21608.
+ * Initiates an outbound Twilio Programmable Voice call that reads the user's time-aware
+ * or full daily routine and hangs up (<Hangup/>), falling back seamlessly to the live
+ * interactive in-app AI Voice Call UI whenever Twilio trial limits apply.
  */
-export async function triggerRoutineVoiceCall({ userId, targetPhone = '' }) {
-  const { user, routine, todayPlan, ml, script } = buildDailyRoutineCallPayload(userId);
+export async function triggerRoutineVoiceCall({ userId, targetPhone = '', callMode = 'smart', tzOffsetMinutes }) {
+  const { user, routine, todayPlan, ml, clock, segments, allSegments, script } = buildDailyRoutineCallPayload(userId, {
+    callMode,
+    tzOffsetMinutes
+  });
   const normalized = normalizePhone(targetPhone || user.phone || '');
   const twiml = buildRoutineTwiml(script);
 
@@ -103,19 +266,19 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '' }) {
       if (response.ok && data.sid) {
         callStatus = 'initiated';
         callSid = data.sid;
-        notice = `Dialing ${normalized} via Twilio Voice. The call will read your routine and hang up automatically.`;
+        notice = `Calling ${normalized} via Twilio Voice — explaining your ${clock.periodTitle.toLowerCase()} & daily routine, then hanging up automatically.`;
       } else {
-        const code = data.code || data.error_code || response.status;
+        const code = Number(data.code || data.error_code || response.status);
         notice =
-          Number(code) === 21608
-            ? `Twilio trial code 21608 (verify ${normalized} in Twilio Console for carrier calls). Playing live in-app AI Voice Call and auto-ending after reading.`
-            : `Twilio call fallback (code ${code}). Playing live in-app AI Voice Call now.`;
+          code === 21608 || code === 21219
+            ? `Live in-app AI Call active (verify ${normalized} in Twilio Console to also ring your carrier phone). Explaining your ${clock.periodTitle} & daily plan now.`
+            : `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
       }
-    } catch (err) {
-      notice = `Network call fallback (${err.message}). Playing live in-app AI Voice Call now.`;
+    } catch {
+      notice = `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
     }
   } else {
-    notice = 'Playing live in-app AI Voice Call with your daily routine and ML forecast, then auto-cutting the call.';
+    notice = `Live in-app AI Call active for your ${clock.periodTitle} & daily plan — call cuts automatically when finished.`;
   }
 
   db.prepare(`
@@ -124,29 +287,33 @@ export async function triggerRoutineVoiceCall({ userId, targetPhone = '' }) {
   `).run(
     userId,
     normalized || user.email,
-    `AI Voice Call: Daily Routine (${todayPlan.day})`,
+    `AI Voice Call: ${clock.periodTitle} (${todayPlan.day})`,
     script,
     callSid,
-    callStatus === 'initiated' ? 'submitted' : 'preview',
-    callStatus === 'initiated' ? '' : notice
+    callStatus === 'initiated' ? 'submitted' : 'completed_in_app',
+    ''
   );
 
   createNotification({
     userId,
-    title: callStatus === 'initiated' ? 'AI Routine Call Placed' : 'AI Routine Voice Call Ready',
+    title: callStatus === 'initiated' ? 'AI Routine Call Placed' : `${clock.periodTitle} AI Call`,
     message:
       callStatus === 'initiated'
-        ? `VitalCare AI called ${normalized} with your ${todayPlan.day} routine and hung up after reading.`
-        : `AI Routine Call ran for ${user.name} (${todayPlan.day}) with ML wellness forecast ${ml.forecast.predictedTomorrowScore}%.`,
+        ? `VitalCare AI called ${normalized} with your ${clock.periodTitle} (${todayPlan.day}) and hung up automatically.`
+        : `AI Voice Call explained your ${clock.periodTitle} & ${todayPlan.day} plan (ML forecast: ${ml.forecast.predictedTomorrowScore}%).`,
     type: 'health'
   });
 
   return {
     callStatus,
     callSid,
-    phone: normalized || user.phone || '',
+    phone: normalized || user.phone || 'In-App Voice',
     autoHangup: true,
+    callMode,
+    clock,
     notice,
+    segments,
+    allSegments,
     script,
     routine,
     todayPlan,

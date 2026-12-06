@@ -4,9 +4,12 @@ import { buildDailyRoutineCallPayload, buildRoutineTwiml } from '@/lib/voiceCall
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const userId = Number(searchParams.get('userId') || 1);
+  const callMode = searchParams.get('callMode') || 'smart';
+  const tzOffsetRaw = searchParams.get('tzOffsetMinutes');
+  const tzOffsetMinutes = tzOffsetRaw !== null ? Number(tzOffsetRaw) : undefined;
 
   try {
-    const { script } = buildDailyRoutineCallPayload(userId);
+    const { script } = buildDailyRoutineCallPayload(userId, { callMode, tzOffsetMinutes });
     return new NextResponse(buildRoutineTwiml(script), {
       status: 200,
       headers: { 'Content-Type': 'text/xml; charset=utf-8' }

@@ -23,7 +23,8 @@ import { useCart } from '@/context/CartContext';
 import { useSocket } from '@/context/SocketContext';
 
 const QUICK_COMMANDS = [
-  'Call me with my daily routine',
+  'Call me with this time routine',
+  'Call me with my full daily plan',
   'Predict my wellness score (ML)',
   'How is my health today?',
   'Log 1 glass of water',
@@ -38,6 +39,29 @@ const LANGUAGES = [
   { code: 'hi-IN', label: 'हिन्दी' },
   { code: 'kn-IN', label: 'ಕನ್ನಡ' }
 ];
+
+function playSubtleRingBeep() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, ctx.currentTime);
+    osc.frequency.setValueAtTime(520, ctx.currentTime + 0.18);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.58);
+    setTimeout(() => ctx.close().catch(() => {}), 700);
+  } catch {
+    // Audio playback optional
+  }
+}
 
 export default function VoiceCareAgent({ variant = 'header' }) {
   const router = useRouter();
@@ -67,10 +91,12 @@ export default function VoiceCareAgent({ variant = 'header' }) {
   const callTimerRef = useRef(null);
   const callRingTimerRef = useRef(null);
   const callFallbackTimerRef = useRef(null);
+  const callCancelRef = useRef(false);
 
   useEffect(() => {
     setMounted(true);
     return () => {
+      callCancelRef.current = true;
       try {
         recognitionRef.current?.abort();
       } catch {
@@ -86,6 +112,7 @@ export default function VoiceCareAgent({ variant = 'header' }) {
   }, []);
 
   const endActiveCall = (reason = 'Call Ended (Auto-Cut)') => {
+    callCancelRef.current = true;
     clearInterval(callTimerRef.current);
     clearTimeout(callRingTimerRef.current);
     clearTimeout(callFallbackTimerRef.current);
@@ -95,54 +122,92 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     setActiveCall((prev) => (prev ? { ...prev, phase: 'ended', endReason: reason } : null));
   };
 
+  const pickPreferredVoice = () => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return null;
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    return (
+      voices.find((v) => /en-IN/i.test(v.lang)) ||
+      voices.find((v) => /^en/i.test(v.lang)) ||
+      voices[0] ||
+      null
+    );
+  };
+
   const startLiveAiCall = (voiceCallData) => {
+    callCancelRef.current = false;
     clearInterval(callTimerRef.current);
     clearTimeout(callRingTimerRef.current);
     clearTimeout(callFallbackTimerRef.current);
     setCallSeconds(0);
+
+    const segments =
+      Array.isArray(voiceCallData.segments) && voiceCallData.segments.length
+        ? voiceCallData.segments
+        : [{ id: 'full', title: 'Daily Routine Plan', periodLabel: 'Active', text: voiceCallData.script || '' }];
+
     setActiveCall({
       phase: 'ringing',
       phone: voiceCallData.phone || user?.phone || 'Your Device',
       callStatus: voiceCallData.callStatus,
+      callMode: voiceCallData.callMode || 'smart',
+      clock: voiceCallData.clock || null,
+      segments,
+      activeSegmentIdx: 0,
       script: voiceCallData.script,
       notice: voiceCallData.notice,
       ml: voiceCallData.ml
     });
 
+    playSubtleRingBeep();
+
     callRingTimerRef.current = setTimeout(() => {
+      if (callCancelRef.current) return;
       setActiveCall((prev) => (prev ? { ...prev, phase: 'connected' } : null));
       callTimerRef.current = setInterval(() => {
         setCallSeconds((s) => s + 1);
       }, 1000);
 
-      if (typeof window !== 'undefined' && window.speechSynthesis && voiceCallData.script) {
-        try {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(voiceCallData.script);
-          utter.lang = 'en-IN';
-          utter.rate = slowVoice ? 0.9 : 1.02;
-          utter.onend = () => {
-            endActiveCall('Routine delivered • Call cut automatically');
-          };
-          utter.onerror = () => {
-            endActiveCall('Routine delivered • Call ended');
-          };
-          window.speechSynthesis.speak(utter);
-          // Safety auto-hangup cap if browser speechSynthesis never fires onend
-          callFallbackTimerRef.current = setTimeout(() => {
-            endActiveCall('Routine delivered • Call cut automatically');
-          }, 45000);
-        } catch {
-          callFallbackTimerRef.current = setTimeout(() => {
-            endActiveCall('Routine delivered • Call cut automatically');
-          }, 6000);
-        }
-      } else {
-        callFallbackTimerRef.current = setTimeout(() => {
+      const speakSegment = (idx) => {
+        if (callCancelRef.current) return;
+        if (idx >= segments.length) {
           endActiveCall('Routine delivered • Call cut automatically');
-        }, 6000);
+          return;
+        }
+        setActiveCall((prev) => (prev ? { ...prev, activeSegmentIdx: idx } : null));
+        const segText = segments[idx]?.text;
+        if (typeof window !== 'undefined' && window.speechSynthesis && segText) {
+          try {
+            const utter = new SpeechSynthesisUtterance(segText);
+            const preferred = pickPreferredVoice();
+            if (preferred) utter.voice = preferred;
+            utter.lang = preferred?.lang || 'en-IN';
+            utter.rate = slowVoice ? 0.92 : 1.02;
+            utter.onend = () => {
+              if (!callCancelRef.current) speakSegment(idx + 1);
+            };
+            utter.onerror = () => {
+              if (!callCancelRef.current) speakSegment(idx + 1);
+            };
+            window.speechSynthesis.speak(utter);
+          } catch {
+            callFallbackTimerRef.current = setTimeout(() => speakSegment(idx + 1), 3500);
+          }
+        } else {
+          callFallbackTimerRef.current = setTimeout(() => speakSegment(idx + 1), 3500);
+        }
+      };
+
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
       }
-    }, 1200);
+      speakSegment(0);
+
+      callFallbackTimerRef.current = setTimeout(() => {
+        if (!callCancelRef.current) {
+          endActiveCall('Routine delivered • Call cut automatically');
+        }
+      }, Math.max(30000, segments.length * 14000));
+    }, 1000);
   };
 
   const speakText = (text) => {
@@ -167,7 +232,29 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     setListening(false);
   };
 
-  const handleTriggerDirectCall = async () => {
+  useEffect(() => {
+    if (variant !== 'header' || typeof window === 'undefined') return undefined;
+    const handleOpenCallEvent = (e) => {
+      const voiceCallData = e.detail?.voiceCallData;
+      if (!voiceCallData) return;
+      setOpen(true);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `call-ext-${Date.now()}`,
+          sender: 'agent',
+          badge: voiceCallData.clock?.periodTitle || 'AI Voice Call',
+          text: voiceCallData.notice,
+          mlInsights: voiceCallData.ml
+        }
+      ]);
+      startLiveAiCall(voiceCallData);
+    };
+    window.addEventListener('vitalcare:open-voice-call', handleOpenCallEvent);
+    return () => window.removeEventListener('vitalcare:open-voice-call', handleOpenCallEvent);
+  }, [variant, user, slowVoice]);
+
+  const handleTriggerDirectCall = async (callMode = 'smart') => {
     if (busy) return;
     if (!user) {
       setOpen(false);
@@ -176,14 +263,17 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     }
     setBusy(true);
     try {
-      const res = await api.post('/voice-call', {});
+      const res = await api.post('/voice-call', {
+        callMode,
+        tzOffsetMinutes: new Date().getTimezoneOffset()
+      });
       const data = res.data;
       setMessages((prev) => [
         ...prev,
         {
           id: `call-${Date.now()}`,
           sender: 'agent',
-          badge: data.callStatus === 'initiated' ? 'Twilio Call Placed' : 'AI Voice Call',
+          badge: data.callStatus === 'initiated' ? 'Twilio Call Placed' : data.clock?.periodTitle || 'AI Voice Call',
           text: data.notice,
           mlInsights: data.ml
         }
@@ -208,7 +298,10 @@ export default function VoiceCareAgent({ variant = 'header' }) {
     setBusy(true);
 
     try {
-      const res = await api.post('/agent', { transcript: text });
+      const res = await api.post('/agent', {
+        transcript: text,
+        tzOffsetMinutes: new Date().getTimezoneOffset()
+      });
       const data = res.data;
 
       if (data.addToCartMedicine) {
@@ -345,15 +438,24 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleTriggerDirectCall}
+                    onClick={() => handleTriggerDirectCall('current_time')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
                   >
                     <PhoneCall className="w-3.5 h-3.5" />
-                    Call Me (Routine)
+                    This Time Call
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTriggerDirectCall('daily_plan')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-bold border border-neutral-700"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    Daily Plan Call
                   </button>
                   <select
                     aria-label="Assistant language"
@@ -405,11 +507,11 @@ export default function VoiceCareAgent({ variant = 'header' }) {
 
               {/* Active AI Voice Call Screen */}
               {activeCall && (
-                <div className="bg-neutral-900 text-white px-5 py-4 border-b border-neutral-800 space-y-2.5">
+                <div className="bg-neutral-900 text-white px-5 py-4 border-b border-neutral-800 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
                           activeCall.phase === 'ended'
                             ? 'bg-neutral-700'
                             : activeCall.phase === 'ringing'
@@ -429,8 +531,10 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                         </p>
                         <p className="text-xs text-neutral-300">
                           {activeCall.phase === 'ended'
-                            ? 'Routine details delivered and call hung up.'
-                            : 'Speaking daily water, walk, sleep, medicines & ML forecast — auto-cuts at end.'}
+                            ? 'Routine explanation finished and call hung up automatically.'
+                            : activeCall.clock
+                              ? `Explaining ${activeCall.clock.periodTitle} (${activeCall.clock.currentTimeLabel}) & daily plan — auto-cuts when finished.`
+                              : 'Explaining daily routine & ML forecast — auto-cuts at end.'}
                         </p>
                       </div>
                     </div>
@@ -453,9 +557,32 @@ export default function VoiceCareAgent({ variant = 'header' }) {
                       </button>
                     )}
                   </div>
-                  <p className="text-xs text-neutral-300 bg-neutral-800/80 rounded-xl p-3 leading-relaxed">
-                    {activeCall.script}
-                  </p>
+
+                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                    {(activeCall.segments || []).map((seg, idx) => {
+                      const isCurrent = activeCall.phase === 'connected' && activeCall.activeSegmentIdx === idx;
+                      return (
+                        <div
+                          key={seg.id || idx}
+                          className={`rounded-xl px-3 py-2 text-xs leading-relaxed border transition ${
+                            isCurrent
+                              ? 'bg-emerald-950/90 border-emerald-500 text-white shadow-sm'
+                              : seg.activeNow
+                                ? 'bg-neutral-800/95 border-amber-500/40 text-neutral-100'
+                                : 'bg-neutral-800/60 border-neutral-700/60 text-neutral-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="font-bold text-[11px] text-emerald-300">{seg.title}</span>
+                            <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-900/80 text-neutral-300">
+                              {isCurrent ? 'Speaking Now' : seg.periodLabel}
+                            </span>
+                          </div>
+                          <p>{seg.text}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

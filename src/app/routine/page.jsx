@@ -17,6 +17,7 @@ function DailyRoutineInner() {
   const [saving, setSaving] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [callingUser, setCallingUser] = useState(false);
+  const [callMode, setCallMode] = useState('smart');
   const [autoSendOnSave, setAutoSendOnSave] = useState(false);
   const [newMed, setNewMed] = useState({ name: '', dosage: '', time: '09:00' });
 
@@ -79,23 +80,25 @@ function DailyRoutineInner() {
     }
   };
 
-  const runVoiceCallNow = async () => {
+  const runVoiceCallNow = async (selectedMode = callMode) => {
     setCallingUser(true);
     try {
-      const res = await api.post('/voice-call', {});
-      pushToast({
-        title: res.data.callStatus === 'initiated' ? 'AI Voice Call Placed' : 'AI Voice Call Ready',
-        message: res.data.notice
+      const res = await api.post('/voice-call', {
+        callMode: selectedMode,
+        tzOffsetMinutes: new Date().getTimezoneOffset()
       });
-      if (typeof window !== 'undefined' && window.speechSynthesis && res.data.script) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(res.data.script);
-        utter.lang = 'en-IN';
-        utter.rate = 0.9;
-        utter.onend = () => {
-          pushToast({ title: 'AI Call Ended', message: 'Daily routine details spoken and call hung up automatically.' });
-        };
-        window.speechSynthesis.speak(utter);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('vitalcare:open-voice-call', {
+            detail: { voiceCallData: res.data }
+          })
+        );
+      }
+      if (res.data.callStatus === 'initiated') {
+        pushToast({
+          title: 'Twilio Voice Call Placed',
+          message: res.data.notice
+        });
       }
       const logsRes = await api.get('/health/sms-agent/logs');
       setSmsLogs(logsRes.data.logs || []);
@@ -313,10 +316,20 @@ function DailyRoutineInner() {
               </label>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="AI Voice Call Mode"
+                value={callMode}
+                onChange={(e) => setCallMode(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-800"
+              >
+                <option value="smart">This Time + Daily Plan</option>
+                <option value="current_time">Right-Now (This Time) Routine</option>
+                <option value="daily_plan">Full Daily Routine Plan</option>
+              </select>
               <button
                 type="button"
-                onClick={runVoiceCallNow}
+                onClick={() => runVoiceCallNow(callMode)}
                 disabled={callingUser}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
               >
